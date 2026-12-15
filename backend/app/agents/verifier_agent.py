@@ -35,7 +35,7 @@ from app.workflows.budget import load_budget
 from app.workflows.deps import GraphDeps
 from app.workflows.state import ResearchState
 
-CONTEXT_CHARS = 150  # premise = quote +- this much of its chunk (NLI needs a little context)
+CONTEXT_CHARS = 150  # premise = this much of the chunk before the quote, then the quote
 MAX_PREMISES = 3  # cited findings scored by NLI per claim
 VERIFIER_MAX_OUT = 1500  # config/llm.yaml verifier max_tokens
 MAX_ISSUES = 50
@@ -47,9 +47,20 @@ def _key(claim: dict[str, Any]) -> str:
 
 
 def _context(quote: str, chunk: str | None) -> str:
+    """The NLI premise: the quote, after up to ``CONTEXT_CHARS`` of the text before it (which can
+    say what "it" or "the rate" refers to), starting at a word.
+
+    Nothing after the quote: nli-deberta-v3-small rates a claim neutral when the premise goes on
+    past it. Measured with the reference tokenizer: a verbatim claim followed by one more sentence
+    scored 0.07 entailment instead of 0.99; the same sentence before the claim left it at 0.99.
+    """
     if not chunk or (at := chunk.find(quote)) < 0:
         return quote
-    return chunk[max(0, at - CONTEXT_CHARS) : at + len(quote) + CONTEXT_CHARS]
+    start = max(0, at - CONTEXT_CHARS)
+    if start > 0:
+        space = chunk.find(" ", start, at)
+        start = space + 1 if space >= 0 else at
+    return chunk[start : at + len(quote)]
 
 
 async def _evidence(deps: GraphDeps, run_id: uuid.UUID) -> dict[str, dict[str, Any]]:
