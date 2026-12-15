@@ -19,6 +19,7 @@ from app.agents.planner import plan_research
 from app.agents.ranker import rank_and_select
 from app.agents.search_agent import search_subquestion
 from app.agents.summarize_agent import summarize
+from app.agents.synthesizer import synthesize
 from app.agents.verifier_agent import verify
 from app.agents.writer_agent import write_report
 from app.core.settings import Settings
@@ -60,6 +61,7 @@ NODES = [
     ("search_subquestion", "search", search_subquestion),
     ("rank_and_select", "ranker", rank_and_select),
     ("summarize", "extractor", summarize),
+    ("synthesize", "synthesizer", synthesize),
     ("write_report", "writer", write_report),
     ("verify", "verifier", verify),
     ("persist", "persist", persist),
@@ -81,10 +83,9 @@ def build_graph(
         "plan_research", lambda s: fan_out_search(s, deps), ["search_subquestion"]
     )
     builder.add_edge("search_subquestion", "rank_and_select")
-    builder.add_conditional_edges(
-        "rank_and_select", fan_out_summarize, ["summarize", "write_report"]
-    )
-    builder.add_edge("summarize", "write_report")
+    builder.add_conditional_edges("rank_and_select", fan_out_summarize, ["summarize", "synthesize"])
+    builder.add_edge("summarize", "synthesize")
+    builder.add_edge("synthesize", "write_report")
     builder.add_edge("write_report", "verify")
     builder.add_edge("verify", "persist")
     builder.add_edge("persist", END)
@@ -118,7 +119,7 @@ def fan_out_summarize(state: ResearchState) -> list[Send] | str:
         for b in state.get("extraction_batches", [])
         if b["chunk_ids"]
     ]
-    return sends or "write_report"
+    return sends or "synthesize"
 
 
 def checkpoint_conninfo(settings: Settings, role: str = "app_rw") -> str:

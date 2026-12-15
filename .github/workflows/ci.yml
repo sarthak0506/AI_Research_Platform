@@ -39,7 +39,7 @@ jobs:
   ml-service:
     name: ml-service typecheck, tests (real model), image build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: ml-service
@@ -62,7 +62,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .model-cache
-          key: ml-models-${{ hashFiles('ml-service/app/settings.py', 'ml-service/uv.lock') }}
+          key: ml-models-${{ hashFiles('ml-service/app/settings.py', 'ml-service/app/nli.py', 'ml-service/uv.lock') }}
       - name: Download models (what the models-init service runs)
         run: uv run python -m app.download
       - name: Tests, including the real model

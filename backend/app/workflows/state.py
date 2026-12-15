@@ -40,6 +40,7 @@ class ResearchState(TypedDict):
     chunk_ids_by_sq: NotRequired[dict[str, list[str]]]
     extraction_batches: NotRequired[list[dict[str, Any]]]  # [{"sq_id", "chunk_ids"}], packed
     finding_ids: NotRequired[Annotated[list[str], merge_ids]]
+    digest: NotRequired[dict[str, Any]]  # synthesize: representatives, conflicts, coverage, gaps
     draft: NotRequired[dict[str, Any]]
     verification: NotRequired[dict[str, Any]]
     report_id: NotRequired[str]

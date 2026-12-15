@@ -41,6 +41,8 @@ from app.prompts.registry import PromptRegistry
 from app.research.credibility import load_credibility
 from app.schemas.plan import PlanScope, ResearchPlan, SubQuestion
 from app.schemas.research import (
+    ConflictJudgement,
+    ConflictJudgements,
     DraftClaim,
     DraftParagraph,
     DraftSection,
@@ -137,6 +139,14 @@ class ScriptedLlm:
                 )
             )
             out = ExtractedFindings(findings=findings)
+        elif alias == "synthesizer":
+            pairs = re.findall(r'<pair id="(P\d+)">', user)
+            out = ConflictJudgements(
+                judgements=[
+                    ConflictJudgement(pair_ref=p, verdict="compatible", reason="different regions")
+                    for p in pairs
+                ]
+            )
         else:
             if self.fail_writer_once:
                 self.fail_writer_once = False
@@ -360,7 +370,10 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
     llm = ScriptedLlm()
     run_id, outcome, fetcher = await _run(env, llm)
     assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
-    assert llm.calls == {"planner": 1, "extractor": 3, "writer": 5}
+    assert llm.calls["planner"] == 1
+    assert llm.calls["extractor"] == 3
+    assert llm.calls["writer"] == 5
+    assert llm.calls["synthesizer"] <= 1  # one batched call, only if unsettled pairs exist
     assert len(fetcher.fetched) <= 12  # quick: max_pages_fetched
     assert all("utm_source" not in u for u in fetcher.fetched)  # canonicalised before fetching
     async with env["sessions"]() as session:
@@ -405,6 +418,7 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
             "search_subquestion",
             "rank_and_select",
             "summarize",
+            "synthesize",
             "write_report",
             "verify",
             "persist",

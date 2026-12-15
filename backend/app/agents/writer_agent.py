@@ -249,7 +249,9 @@ def _methodology(state: ResearchState, n_sources: int, n_findings: int) -> dict[
 
 
 async def write_report(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
-    findings = await _findings(deps, state.get("finding_ids", []))
+    digest = state.get("digest") or {}
+    # cluster representatives only: duplicates of a finding add corroboration, not new text
+    findings = await _findings(deps, digest.get("representatives") or state.get("finding_ids", []))
     if not findings:
         raise RunAborted("no_evidence", "no quote-validated findings to write from")
     budget = await load_budget(deps, state["run_id"], state["mode"])
@@ -257,7 +259,15 @@ async def write_report(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
         reason = budget.exhausted() or "insufficient_for_writer"
         return _evidence_list(state, findings, budget.as_warning(reason, "evidence_list_report"))
     refs = {f["ref"]: f["id"] for f in findings}
-    objectives = "; ".join(sq.question for sq in await load_sub_questions(deps, state["run_id"]))
+    ref_of = {f["id"]: f["ref"] for f in findings}
+    conflicts = [
+        {"a": ref_of[c["a"]], "b": ref_of[c["b"]], "reason": c["reason"]}
+        for c in digest.get("conflicts", [])
+        if c["a"] in ref_of and c["b"] in ref_of
+    ]
+    sub_questions = await load_sub_questions(deps, state["run_id"])
+    thin = [sq.question for sq in sub_questions if str(sq.id) in set(digest.get("gaps", []))]
+    objectives = "; ".join(sq.question for sq in sub_questions)
     written: dict[str, dict[str, Any]] = {}
     stats = {"urls_stripped": 0, "unknown_refs": 0}
     title: str | None = None
@@ -272,6 +282,8 @@ async def write_report(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
                 "want_title": want_title,
                 "prior": _prior_text(written),
                 "findings": findings,
+                "conflicts": conflicts,
+                "thin": thin,
             },
         )
         ctx = CallContext(

@@ -31,7 +31,7 @@ lint: ## Lint and format checks, secret scan, workflow lint (stage new files fir
 typecheck: ## mypy (strict) on backend/app and scripts
 	cd backend && uv run mypy
 
-ml-test: ## ml-service type check and tests (downloads the ~70 MB embedding model once)
+ml-test: ## ml-service type check and tests (downloads the ~70 MB embedding and ~570 MB NLI models once)
 	cd ml-service && uv run mypy && uv run pytest -q
 
 research: ## Start one live Quick research run via the API, e.g. make research TOPIC="..." (uses LLM quota)

@@ -195,6 +195,8 @@ services:
     command: ["python", "-m", "app.download"]
     environment:
       EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      NLI_MODEL: ${NLI_MODEL}
+      NLI_MODEL_REVISION: ${NLI_MODEL_REVISION:-}
       MODEL_CACHE_DIR: /models
       TZ: ${TZ}
     volumes:
@@ -210,6 +212,8 @@ services:
     profiles: ["core", "full"]
     environment:
       EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      NLI_MODEL: ${NLI_MODEL}
+      NLI_MODEL_REVISION: ${NLI_MODEL_REVISION:-}
       MODEL_CACHE_DIR: /models
       MODELS_OFFLINE: "1"
       HF_HUB_OFFLINE: "1"

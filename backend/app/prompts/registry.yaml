@@ -2,4 +2,5 @@
 # which is stored with every run and cache entry.
 planner.plan: v1
 extractor.findings: v1
-writer.sections: v1
+writer.sections: v2
+synthesizer.conflicts: v1

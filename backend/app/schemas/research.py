@@ -95,3 +95,18 @@ class WriterSections(BaseModel):
 
     title: str | None = Field(max_length=200)
     sections: list[DraftSection] = Field(min_length=1, max_length=4)
+
+
+class ConflictJudgement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pair_ref: str = Field(pattern=r"^P\d{1,3}$")
+    verdict: Literal["conflict", "compatible", "unrelated"]
+    reason: str = Field(max_length=300)
+
+
+@register_schema("synthesizer.conflicts")
+class ConflictJudgements(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    judgements: list[ConflictJudgement] = Field(max_length=24)
