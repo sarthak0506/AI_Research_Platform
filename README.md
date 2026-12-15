@@ -28,6 +28,15 @@ make smoke-live   # the live checks as tests (uses free-tier quota)
 make down         # stops the stack; data volumes are kept
 ```
 
+The UI is at http://127.0.0.1:15173 (`FRONTEND_PORT` in `.env`). For UI work: `make web-deps`, then
+`cd frontend && npm run dev` (Vite on :5173, proxying `/api` to the running API).
+
+```bash
+make e2e          # Playwright against a separate stack (stub LLM, fixture pages; no quota); PW_CHANNEL=chrome
+make e2e-down     # removes that stack and its data (the shared model cache is kept)
+make openapi      # regenerate frontend/openapi.json and the UI's TypeScript types after API changes
+```
+
 API docs (Swagger): http://127.0.0.1:18000/docs · log in as `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` from `.env`.
 Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GATEWAY_ADMIN_PASSWORD` from `.env`).
 
@@ -35,10 +44,12 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 
 | Target | Does |
 |---|---|
-| `setup` | `secrets` + `sync` + `hooks` |
+| `setup` | `secrets` + `sync` + `hooks` + `web-deps` |
 | `secrets` | Create `.env` from `.env.example`; fill `__GENERATE__` values; never overwrites existing values |
 | `env-check` | Report missing keys, ungenerated secrets and values you still need to fill in |
-| `lint` / `typecheck` / `test` | pre-commit hooks + actionlint / mypy strict / unit and repo tests (same as CI) |
+| `lint` / `typecheck` / `test` | pre-commit hooks, actionlint, eslint, prettier / mypy strict, tsc / backend unit and repo tests, Vitest (same as CI) |
+| `web-deps` / `openapi` | Install UI dependencies / regenerate the UI's API types |
+| `e2e-up` / `e2e` / `e2e-down` | End-to-end stack (stub LLM gateway, fixture pages) / Playwright suite / remove it |
 | `up` / `down` / `ps` / `logs s=<service>` | Manage the core stack |
 | `compose-check` | Validate `docker-compose.yml` against `.env.example` |
 | `smoke` / `smoke-live` | Tests against the running stack / live Groq checks |
@@ -50,6 +61,7 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 
 ```
 backend/      Python 3.12 project (uv): app/ (api, core, db, services, workers, observability), migrations/, tests/
+frontend/     React UI (Vite, TypeScript); e2e/ holds the Playwright suite
 config/       versioned settings: llm.yaml (model aliases), research_modes.yaml; ${VAR}s come from .env
 infrastructure/  postgres init, valkey.conf, searxng settings, Bifrost gateway config
 scripts/      envfile.py (secrets / .env check)
@@ -64,6 +76,11 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 | 1 Platform core | Core implemented and tested; worker loop, research endpoints and auth extras pending ([report](docs/progress/phase-1.md)) |
 | 2 LLM gateway & client | Complete and verified live on Groq and Gemma; OpenAI needs account credits ([report](docs/progress/phase-2.md)) |
 | 3 Walking skeleton | Complete: live Quick runs end to end with cited Markdown reports; resume after a worker kill verified ([report](docs/progress/phase-3.md)) |
-| 3–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
+| 4 Research pipeline | Built and tested (branches, ranking, extraction, synthesis, verification, 13-section reports); a passing live Standard acceptance run is pending (see the [Phase 6 report](docs/progress/phase-6.md)) |
+| 5 Guardrails | Input, tool and output rails built and tested; retrieved-content classification and moderation not built ([report](docs/progress/phase-5.md)) |
+| 6 Evaluation | Built and tested; golden-topic regression and judge calibration pending ([report](docs/progress/phase-6.md)) |
+| 7 Memory & cache | Private semantic cache and short-term memory built and tested; no live cache hit yet ([report](docs/progress/phase-7.md)) |
+| 8 Product UI & exports | Built; 20/20 end-to-end tests pass on the real stack with a stub LLM ([report](docs/progress/phase-8.md)) |
+| 9–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.
