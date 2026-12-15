@@ -1,0 +1,3 @@
+# Active version of each prompt. Changing a version (or any template) changes prompt_bundle_version,
+# which is stored with every run and cache entry.
+planner.plan: v1
