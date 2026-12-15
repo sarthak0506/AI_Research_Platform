@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (git-ignored). No secret values here: secrets are put into Secrets
+# Manager outside Terraform, and the Valkey token is TF_VAR_valkey_auth_token in the shell.
+owner               = "research-platform"
+github_repository   = "<owner>/research-os"
+alb_certificate_arn = "arn:aws:acm:ap-south-1:<account>:certificate/<id>"
+api_origin_domain   = "api-origin.dev.example.com"
+budget_alert_emails = ["<alerts@your-domain>"]
+
+images = {
+  api        = "<account>.dkr.ecr.ap-south-1.amazonaws.com/researchos-dev-api@sha256:<digest>"
+  ml_service = "<account>.dkr.ecr.ap-south-1.amazonaws.com/researchos-dev-ml-service@sha256:<digest>"
+  gateway    = "<account>.dkr.ecr.ap-south-1.amazonaws.com/researchos-dev-gateway@sha256:<digest>"
+  searxng    = "<account>.dkr.ecr.ap-south-1.amazonaws.com/researchos-dev-searxng@sha256:<digest>"
+  sec_runner = "<account>.dkr.ecr.ap-south-1.amazonaws.com/researchos-dev-sec-runner@sha256:<digest>"
+}
+
+# The non-secret settings from .env.example that the services need (model names, QUOTA_*, ...)
+app_environment = {
+  LLM_MODEL_LARGE = "<from .env>"
+}

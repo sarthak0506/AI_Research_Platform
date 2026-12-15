@@ -38,3 +38,11 @@ docker-compose.override.yml
 /reports/
 backend/.cov/
 /backups/
+
+# OpenTofu / Terraform: local state, plans and per-person config never enter git
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+infrastructure/terraform/**/terraform.tfvars
+infrastructure/terraform/**/backend.hcl

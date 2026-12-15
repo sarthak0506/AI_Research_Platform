@@ -1,0 +1,4 @@
+# Copy to backend.hcl (git-ignored), then: tofu init -backend-config=backend.hcl
+# The bucket is created by hand once, with versioning and encryption on and public access blocked.
+bucket = "<state-bucket-name>"
+region = "ap-south-1"

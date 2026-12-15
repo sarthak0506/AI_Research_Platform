@@ -88,6 +88,28 @@ jobs:
       - name: Build image
         run: docker build -t researchos-ml:ci .
 
+  iac:
+    name: OpenTofu fmt and validate (never plans or applies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TOFU_IMAGE: ghcr.io/opentofu/opentofu:1.13.11@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: fmt -check
+        run: docker run --rm --network none -v "$PWD/infrastructure/terraform:/tf:ro" -w /tf "$TOFU_IMAGE" fmt -check -recursive
+      - name: init without a backend, then validate (dev and prod)
+        run: |
+          for env in dev prod; do
+            for cmd in "init -backend=false -input=false -lockfile=readonly" "validate"; do
+              # shellcheck disable=SC2086 # $cmd holds several arguments on purpose
+              docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TF_IN_AUTOMATION=1 \
+                -v "$PWD/infrastructure/terraform:/tf" -w "/tf/envs/$env" "$TOFU_IMAGE" $cmd
+            done
+          done
+
   images:
     name: Build and scan ${{ matrix.name }}
     needs: quality

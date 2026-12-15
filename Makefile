@@ -4,6 +4,9 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 PROMETHEUS_IMAGE := prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+# OpenTofu (MPL-2.0) checks the AWS skeleton; it never plans or applies here
+TOFU_IMAGE := ghcr.io/opentofu/opentofu:1.13.11@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
+TOFU_FMT = docker run --rm --network none -v "$$PWD/infrastructure/terraform:/tf:ro" -w /tf $(TOFU_IMAGE) fmt -check -recursive
 PROMTOOL = docker run --rm --network none -v "$$PWD/infrastructure/prometheus:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool $(PROMETHEUS_IMAGE)
 OBS_SERVICES := langfuse-db-init clickhouse minio langfuse-valkey langfuse-worker langfuse-web prometheus grafana
 # Security evaluation: a separate project (researchos-sec) with throw-away secrets (spec §16.5)
@@ -14,7 +17,7 @@ SEC_IMPORT_URL ?=
 SEC_COMPOSE = SEC_UID=$$(id -u) SEC_GID=$$(id -g) APP_VERSION=$$(git describe --always --dirty) \
 	SEC_GATEWAY_MODE=stub_only docker compose -f infrastructure/compose/security.yml --env-file $(SEC_ENV)
 
-.PHONY: coverage up-prod down-prod backup security-eval security-import security-down up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: iac-check load coverage up-prod down-prod backup security-eval security-import security-down up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
@@ -47,6 +50,8 @@ lint: ## Lint and format checks, secret scan, workflow lint, eslint + prettier (
 	@if [ -d .github/workflows ]; then docker run --rm -v "$$PWD:/repo" -w /repo $(ACTIONLINT_IMAGE) -color; fi
 	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
 	$(PROMTOOL) test rules alerts.test.yml
+	$(TOFU_FMT)
+	python3 scripts/check_links.py
 
 typecheck: ## mypy (strict) on backend/app, scripts and the security-eval runner; tsc on the UI
 	cd backend && uv run mypy
@@ -92,6 +97,15 @@ compose-check: ## Validate the Compose files (dev, prod-like, security) against 
 	$(COMPOSE) --env-file .env.example config --quiet
 	$(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml --profile core --env-file .env.example config --quiet
 	$(COMPOSE) -f infrastructure/compose/security.yml --env-file .env.example config --quiet
+
+iac-check: ## OpenTofu fmt + validate of the AWS skeleton (dev, prod); provider download (~800 MB) in a temporary volume; never plans or applies
+	$(TOFU_FMT)
+	docker volume create researchos-tofu-check >/dev/null
+	docker run --rm -v "$$PWD/infrastructure/terraform:/src:ro" -v researchos-tofu-check:/work \
+		-e TF_PLUGIN_CACHE_DIR=/work/plugins -e TF_IN_AUTOMATION=1 --entrypoint sh $(TOFU_IMAGE) -c \
+		'mkdir -p /work/plugins /work/tf && cp -r /src/. /work/tf/ && for env in dev prod; do \
+		cd /work/tf/envs/$$env && tofu init -backend=false -input=false -lockfile=readonly >/dev/null && \
+		tofu validate || exit 1; done'; status=$$?; docker volume rm researchos-tofu-check >/dev/null; exit $$status
 
 smoke: ## Smoke tests against the running stack (no Groq calls)
 	cd backend && uv run pytest -m "smoke and not live"
@@ -149,6 +163,14 @@ e2e: e2e-up ## Playwright suite against the end-to-end stack; PW_CHANNEL=chrome 
 
 e2e-down: ## Stop the end-to-end stack and delete its data (the shared model cache is kept)
 	$(E2E_COMPOSE) down -v --remove-orphans
+
+LOCUST := uvx -q locust==2.48.0
+load: e2e-up ## Light load test: 5 parallel Quick runs on the stub-LLM stack, then check the queue drained
+	$(LOCUST) -f backend/tests/load/locustfile.py --headless -u 5 -r 5 \
+		--host http://127.0.0.1:$(E2E_PORT) --run-time 15m --stop-timeout 30 --only-summary
+	@docker exec researchos-e2e-valkey-1 sh -c 'REDISCLI_AUTH="$$VALKEY_PASSWORD" \
+		valkey-cli XPENDING jobs:research workers' | head -1 | \
+		{ read -r pending; echo "jobs:research pending: $$pending"; test "$$pending" = 0; }
 
 # Prod-like (spec §23.1): its own project, volumes and ports, so it can run beside the dev stack.
 PROD_API_PORT ?= 28000

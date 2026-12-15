@@ -50,6 +50,18 @@ make openapi      # regenerate frontend/openapi.json and the UI's TypeScript typ
 API docs (Swagger): http://127.0.0.1:18000/docs · log in as `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` from `.env`.
 Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GATEWAY_ADMIN_PASSWORD` from `.env`).
 
+## Documentation
+
+| Read | For |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Containers, networks, request path, LLM access, how untrusted content is handled |
+| [docs/workflow.md](docs/workflow.md) | The research graph, modes and their limits, run states, events |
+| [docs/api-guide.md](docs/api-guide.md) | Authentication and the main calls, with `curl` examples; the full reference is `frontend/openapi.json` |
+| [docs/runbooks/](docs/runbooks/) | Quota exhausted, fallback active, worker stuck, dead-letter queue, security evaluation, restoring a backup |
+| [docs/demo-script.md](docs/demo-script.md) | A 15-minute walk-through |
+| [docs/deployment/aws-target.md](docs/deployment/aws-target.md) | The AWS design and its cost, for later; nothing is provisioned |
+| [CHANGELOG.md](CHANGELOG.md) | What each phase added, and the known limitations |
+
 ## Make targets
 
 | Target | Does |
@@ -64,11 +76,13 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 | `up-metrics` | Prometheus and Grafana next to the running core stack (light; no Langfuse) |
 | `up-obs` / `up-full` | Core stack plus Langfuse, Prometheus and Grafana (Langfuse asks ~16 GB RAM, ~3 GB of images) |
 | `down-obs` | Stop and remove the observability containers (volumes kept) |
-| `compose-check` | Validate `docker-compose.yml` against `.env.example` |
+| `compose-check` | Validate `docker-compose.yml`, the prod-like overlay and the security stack against `.env.example` |
 | `smoke` / `smoke-live` | Tests against the running stack / live Groq checks |
 | `llm-check` | One real planner call through the gateway; `make llm-check TOPIC="..."` |
 | `integration` | Tests that run inside the Compose network against real services |
 | `coverage` | Unit + integration coverage combined; fails below 80 % on `app/` or 90 % on critical modules |
+| `load` | Light load test: 5 users start Quick runs at once on the stub-LLM stack; fails unless all complete and the job queue drains |
+| `acceptance` / `eval-regression` | Live acceptance runs / golden-topic regression with deltas (both use LLM quota; resumable) |
 | `up-prod` / `down-prod` | Prod-like stack (own project and volumes; docs and sign-up off; secrets as files; UI on 127.0.0.1:25173) |
 | `backup` | `pg_dump` + Valkey snapshot into `backups/<time>/`; `PROJECT=researchos-prod` for prod-like ([restore](docs/runbooks/restore-backup.md)) |
 | `security-eval` | Isolated security evaluation: starts the separate `researchos-sec` project (throw-away secrets, internal network only, no LLM), runs the suite, deletes the stack, then runs `security-import` |
