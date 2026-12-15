@@ -1,8 +1,8 @@
 # Phase 2 — LLM gateway & client: progress report (2026-12-15, partial)
 
-Roadmap goal (plan §26): reliable, quota-aware model access. **Status: the client layer is built and tested
-against a fake gateway and real Valkey. Nothing in this phase has called a real model yet** (no Groq key, no
-Ollama installed), so the items under "Pending" decide whether it is done.
+Roadmap goal (plan §26): reliable, quota-aware model access. **Status: the client layer is built, wired into the
+app and tested against a fake gateway, real Valkey and real Postgres. No call has reached a real model yet**
+(no Groq key, no Ollama installed), so the items under "Pending" decide whether this phase is done.
 
 ## Implemented
 
@@ -13,37 +13,47 @@ Ollama installed), so the items under "Pending" decide whether it is done.
 | Quota manager: daily (TTL 48 h) and per-minute counters; `allow` / `wait` / `exhausted`; waits only when ≤ 20 s, otherwise the client falls back | `backend/app/llm/quota.py` |
 | Strict structured output: schema registry, strict `response_format` schema, validation on parse, readable errors | `backend/app/llm/structured.py` |
 | `ResearchPlan` schema (`planner.plan`) | `backend/app/schemas/plan.py` |
-| `LlmClient`: walks the alias chain; skips open breakers and exhausted quotas; falls back on 429/5xx/timeouts; one repair call on invalid JSON; raises 4xx (bad key/request) instead of hiding it behind a fallback; fallback hook for `llm_fallback` events | `backend/app/llm/client.py` |
+| `LlmClient`: walks the alias chain; skips open breakers and exhausted quotas; falls back on 429/5xx/timeouts; one repair call on invalid JSON; raises other 4xx instead of hiding them behind a fallback; fallback hook for `llm_fallback` events; at most 2 concurrent calls per hosted model and 1 per local model; parses Groq reset headers (`2m59.56s`) and uses the longest reset | `backend/app/llm/client.py` |
+| Usage: one `llm_calls` row per HTTP attempt (status, tokens, latency, estimated cost from the price list; no prompt text), migration `0002` | `backend/app/llm/usage.py`, `backend/app/db/models/llm.py`, `backend/migrations/versions/0002_llm_calls.py` |
+| Production factory and live check: `make llm-check` renders the planner prompt, calls the gateway from the API container, records usage and prints which model answered, tokens, latency and the parsed plan | `backend/app/llm/factory.py`, `backend/app/llm/check.py`, `Makefile` |
 | Versioned prompt registry (sandboxed, strict Jinja) and the planner prompt v1 | `backend/app/prompts/` |
 
 ## Tested
 
 | Command | Result |
 |---|---|
-| `make test` | 82 passed. New: aliases 10 (writer params, defaults, chain order, local timeout, overrides, unknown profile, hash changes with `.env`); structured 6 (contract test per registered schema, keyword-named fields survive, fences, limits still enforced, extra keys rejected); prompts 6 (registry on disk, version + hash, missing variable is an error, planner trust boundary, sandbox escape blocked, bundle version changes) |
-| `make integration` | 27 passed. New: breaker 5 (5th failure opens, success resets, 429 61 s vs 60 s, cool-down 60→120→240→480→900→900, single probe across two instances); quota 5 (101st request/day exhausted with UTC-midnight reset, daily tokens, 55 s wait → fallback vs 10 s wait → wait, 48 h TTL, no-RPM profile never waits); client 6 (success + usage + request shape, 5xx fallback + event, long 429 opens breaker and the next call skips the primary, one repair call, invalid twice → `NodeError`, 401 raised without fallback) |
+| `make test` | 94 passed (aliases 10, structured 6, prompts 6, usage/cost 3, factory 1, reset-duration parsing 9, plus Phase 0/1 tests) |
+| `make integration` | 30 passed. Breaker 5, quota 5, client 8 (success + usage + request shape; 5xx fallback + event; long 429 opens breaker and the next call skips the primary; one repair call; invalid twice → `NodeError`; 401 raised without fallback; every attempt recorded with cost; concurrency peak = 2), usage row written to Postgres as `app_rw` |
+| `make llm-check` without a Groq key | The wiring works end to end: the API container reached Valkey, Postgres and the gateway with the virtual key; the Groq attempt failed (502) and the fallback stopped with a clear error, "provider ollama not found". Both attempts were recorded in `llm_calls`. |
 | `make typecheck`, `make lint` | clean |
 
 ## Pending
 
-- **Live verification (needs `GROQ_API_KEY` in `.env`):** that Groq accepts the strict `json_schema` response format
-  for the gpt-oss models through Bifrost, and that `reasoning_effort` passes through. Until then the request shape
-  is tested only against the fake gateway.
+- **First live call (needs `GROQ_API_KEY` in `.env`):** run `make up` then `make llm-check`. This verifies that Groq
+  accepts the strict `json_schema` response format for the gpt-oss models through Bifrost and that
+  `reasoning_effort` passes through. `make smoke-live` runs the same check as a test.
 - **T2.1 Ollama fallback (needs you to install Ollama; ~4.1 GB of models):** gateway `ollama` provider with
-  `allow_private_network`, `host.docker.internal` mapping, live fallback test. Ollama is not installed on this
-  machine yet.
-- Usage recording: `llm_calls` table (migration 0002), cost estimate per call, `UsageRecorder`.
-- Quota `apply_headers` (use Groq's `x-ratelimit-*` headers to correct the local estimate); per-minute limits are
-  fixed one-minute windows for now, not a token bucket.
-- Per-alias concurrency limits (2 for Groq aliases, 1 for Ollama) and the `llm_alias_overrides` table (admin UI, P9).
-- A containerised stub gateway for end-to-end tests (P3/P8).
+  `allow_private_network`, `host.docker.internal` mapping, live fallback test. Until then every fallback attempt
+  ends in the "provider ollama not found" error above.
+- Quota `apply_headers`: correct the local estimate from Groq's `x-ratelimit-remaining-*` headers. First check (with
+  the key) whether Bifrost forwards them. Per-minute limits are fixed one-minute windows for now.
+- `llm_alias_overrides` table (admin UI, P9) and a containerised stub gateway for end-to-end tests (P3/P8).
+
+## Known issues
+
+- **An invalid Groq key looks like an outage.** Bifrost answers 502 when Groq rejects the key, so the client counts
+  a breaker failure and falls back instead of reporting a configuration error. If `make llm-check` shows
+  `"groq…", "http_502"`, check the key first.
+- Integration tests use the dev stack's Valkey (keys prefixed `test:`) and Postgres (rows they write are deleted).
 
 ## Decisions made while building
 
 - The client uses `httpx` directly against the gateway's OpenAI-compatible endpoint instead of the `openai` SDK:
-  one fewer dependency, and retries stay under our control (`max_retries` would otherwise need disabling).
-- Prompts are `.yaml` files with `system` and `user` templates (not single `.jinja` files), so each message is
-  explicit.
+  one fewer dependency, and retries stay under our control.
+- Fallback is done by the client, not the gateway: one request cannot carry both a 60–90 s Groq timeout and a
+  900 s Ollama timeout ([open question 7](../plan/open-questions.md)).
+- Prompts are `.yaml` files with `system` and `user` templates, so each message is explicit.
 - `ResearchPlan.queries` live on each sub-question, because strict JSON schema mode forbids open-ended maps.
 - Validation-only keywords (lengths, bounds, patterns) are removed from the schema sent to the model and enforced
   by Pydantic on parse; some strict-mode providers reject them.
+- `llm_calls.run_id` has no foreign key yet; it is added with `research_runs` in Phase 3.

@@ -20,8 +20,9 @@ Open `.env` and set `GROQ_API_KEY=` to your key from https://console.groq.com/ke
 ```bash
 make up           # builds the API and starts postgres, valkey, searxng, gateway, api (healthy)
 make smoke        # checks the running stack over HTTP (no Groq calls)
-make integration  # queue / event tests inside the Compose network
-make smoke-live   # one real Groq call through the gateway (uses free-tier quota)
+make integration  # queue, worker, LLM client tests inside the Compose network
+make llm-check    # after adding GROQ_API_KEY: one real planner call, prints model, tokens, plan
+make smoke-live   # the live checks as tests (uses free-tier quota)
 make down         # stops the stack; data volumes are kept
 ```
 
@@ -38,7 +39,8 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 | `lint` / `typecheck` / `test` | pre-commit hooks + actionlint / mypy strict / unit and repo tests (same as CI) |
 | `up` / `down` / `ps` / `logs s=<service>` | Manage the core stack |
 | `compose-check` | Validate `docker-compose.yml` against `.env.example` |
-| `smoke` / `smoke-live` | Tests against the running stack / one real Groq call |
+| `smoke` / `smoke-live` | Tests against the running stack / live Groq checks |
+| `llm-check` | One real planner call through the gateway; `make llm-check TOPIC="..."` |
 | `integration` | Tests that run inside the Compose network against real services |
 | `reset` | Delete all ResearchOS data volumes (asks first) |
 
@@ -58,7 +60,7 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 |---|---|
 | 0 Foundations | Implemented and tested; live Groq call pending your key ([report](docs/progress/phase-0.md)) |
 | 1 Platform core | Core implemented and tested; worker loop, research endpoints and auth extras pending ([report](docs/progress/phase-1.md)) |
-| 2 LLM gateway & client | Client layer built and tested against a fake gateway; live Groq/Ollama verification pending ([report](docs/progress/phase-2.md)) |
+| 2 LLM gateway & client | Client layer built, wired and tested (fake gateway, real Valkey/Postgres); first live call and Ollama pending ([report](docs/progress/phase-2.md)) |
 | 3–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.
