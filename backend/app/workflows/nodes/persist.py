@@ -112,14 +112,24 @@ def overall_label(verification: dict[str, Any], kept: set[str]) -> str | None:
     return confidence_label(mean, 2 if multi else 1, any(r.get("tier1") for r in results))
 
 
-def _paragraph_claims(draft: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        c
-        for sec in draft["sections"]
-        for b in sec["blocks"]
-        if b.get("type") == "paragraph"
-        for c in b["claims"]
-    ]
+def _text_slots(draft: dict[str, Any]) -> list[tuple[Any, Any]]:
+    """Every text of the structured report a reader can see, as (container, key) pairs so masked
+    text can be written back: the title, paragraph claims, and table captions, headers and cells.
+    The API returns the structured report, so masking only the Markdown would not be enough."""
+    slots: list[tuple[Any, Any]] = []
+    if draft.get("title"):
+        slots.append((draft, "title"))
+    for sec in draft["sections"]:
+        for block in sec["blocks"]:
+            if block.get("type") == "paragraph":
+                slots += [(claim, "text") for claim in block["claims"]]
+            elif block.get("type") == "table":
+                if block.get("caption"):
+                    slots.append((block, "caption"))
+                columns = block.get("columns", [])
+                slots += [(columns, i) for i in range(len(columns))]
+                slots += [(row, i) for row in block.get("rows", []) for i in range(len(row))]
+    return slots
 
 
 async def _mask_output(
@@ -130,19 +140,17 @@ async def _mask_output(
     session: AsyncSession,
     warnings: list[dict[str, Any]],
 ) -> str:
-    """Mask secrets and contact/identity numbers in the Markdown, title and claim texts (the
-    stored structured report too, not only what is rendered); record what was masked."""
-    claims = _paragraph_claims(draft)
-    texts = [markdown, draft.get("title") or "", *(c["text"] for c in claims)]
+    """Mask secrets and contact/identity numbers in the Markdown and in every visible text of the
+    stored structured report (not only what is rendered); record what was masked."""
+    slots = _text_slots(draft)
+    texts = [markdown, *(str(container[key]) for container, key in slots)]
     ctx = GuardContext(run_id=state["run_id"], user_id=state["user_id"])
     decision = await deps.guardrails.check("output", texts, ctx)
     masked = decision.masked_texts or texts
     if decision.action == "allow":
         return markdown
-    if draft.get("title"):
-        draft["title"] = masked[1]
-    for claim, text in zip(claims, masked[2:], strict=True):
-        claim["text"] = text
+    for (container, key), text in zip(slots, masked[1:], strict=True):
+        container[key] = text
     session.add_all(event_rows("output", decision, ctx, excerpts=masked))
     kinds = sorted({f.rule for f in decision.findings})
     warnings.append({"code": "output_masked", "kinds": kinds})
