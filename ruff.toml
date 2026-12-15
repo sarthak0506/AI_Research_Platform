@@ -6,3 +6,4 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "PT", "RUF"]
 
 [lint.per-file-ignores]
 "backend/tests/**" = ["S101", "S105", "S106", "S603", "S607"]
+"ml-service/tests/**" = ["S101"]

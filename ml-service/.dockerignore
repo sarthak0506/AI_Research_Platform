@@ -1,0 +1,9 @@
+# Build context is ml-service/: only pyproject.toml, uv.lock and app/ are needed.
+.venv
+**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+tests
+.env
+.env.*
