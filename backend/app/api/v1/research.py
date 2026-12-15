@@ -70,6 +70,7 @@ class RunOut(BaseModel):
     report_id: uuid.UUID | None = None
     require_plan_approval: bool | None = None
     paused_at: datetime | None = None
+    cache_hit: bool = False  # the report was served from an earlier run of the same user
 
 
 class SourceOut(BaseModel):
@@ -120,9 +121,10 @@ def _run_out(run: ResearchRun, report_id: uuid.UUID | None) -> RunOut:
         input_tokens=run.input_tokens,
         output_tokens=run.output_tokens,
         est_cost_usd=run.est_cost_usd,
-        report_id=report_id,
+        report_id=report_id or run.served_from_report_id,
         require_plan_approval=run.require_plan_approval,
         paused_at=run.paused_at,
+        cache_hit=run.cache_hit,
     )
 
 

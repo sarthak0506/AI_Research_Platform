@@ -46,6 +46,7 @@ class ResearchState(TypedDict):
     draft: NotRequired[dict[str, Any]]
     verification: NotRequired[dict[str, Any]]
     report_id: NotRequired[str]
+    cache_hit: NotRequired[bool]  # cache_lookup: True ends the run with an earlier report
     loops: NotRequired[dict[str, int]]  # {"search": n, "write": m}: verify loops taken (§6.5)
     warnings: NotRequired[Annotated[list[dict[str, Any]], operator.add]]
     # Branch payloads (``Send``): set only in a branch's own input, never merged into the run state

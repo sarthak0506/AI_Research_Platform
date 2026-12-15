@@ -27,6 +27,14 @@ class FakeMl:
                 out.append(0.02)
         return out
 
+    async def entities(self, texts: list[str]) -> list[list[tuple[str, str]]]:
+        """Capitalised words after "in" are places; four-digit numbers are dates."""
+        return [
+            [("place", m) for m in re.findall(r"\bin (?:the )?([A-Z][A-Za-z]+)", t)]
+            + [("date", y) for y in re.findall(r"\b\d{4}\b", t)]
+            for t in texts
+        ]
+
     async def mask_pii(self, texts: list[str]) -> list[PiiMasked]:
         self.masked.append(list(texts))
         return [

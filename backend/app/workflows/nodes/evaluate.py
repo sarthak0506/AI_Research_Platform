@@ -15,6 +15,7 @@ from typing import Any
 import structlog
 from sqlalchemy import select, update
 
+from app.cache.semantic_cache import run_versions
 from app.db.models import (
     Claim,
     Evaluation,
@@ -322,6 +323,8 @@ async def _evaluate(
         for m in metrics
     ]
     await _store(deps, evaluation, rows, judge_called=judge.calls > 0)
+    if eligibility.eligible and deps.cache is not None:
+        await _cache(deps, state, run_id, report_id, result.overall)
     await deps.events.append(
         state["run_id"],
         "evaluation_ready",
@@ -341,6 +344,34 @@ async def _evaluate(
             "failed": [r.name for r in rows if r.passed is False],
         },
     }
+
+
+async def _cache(
+    deps: GraphDeps,
+    state: ResearchState,
+    run_id: uuid.UUID,
+    report_id: uuid.UUID,
+    quality: float,
+) -> None:
+    """Offer an eligible report to the semantic cache. A cache failure is logged, never raised."""
+    if deps.cache is None:
+        return
+    try:
+        async with deps.sessions() as session:
+            run = await session.get(ResearchRun, run_id)
+        if run is None:
+            return
+        await deps.cache.store(
+            run_id=run_id,
+            user_id=run.user_id,
+            report_id=report_id,
+            query=state["topic"],
+            mode=state["mode"],
+            versions=run_versions(run, deps.settings),
+            quality=quality,
+        )
+    except Exception:
+        log.exception("cache_store_failed", run_id=state["run_id"])
 
 
 async def _store(

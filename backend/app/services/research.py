@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache.recent import RecentQueries
 from app.core.errors import ApiError
 from app.core.rate_limit import SlidingWindowLimiter
 from app.core.settings import Settings
@@ -166,6 +167,9 @@ class ResearchService:
         queue = JobQueue.from_settings(self.valkey, self.settings, consumer="api")
         await queue.enqueue(str(run.id), "start")
         await RunEventStream(self.valkey).append(str(run.id), "status", {"status": "queued"})
+        await RecentQueries(self.valkey, self.settings.STM_RECENT_QUERIES_TTL_DAYS).push(
+            user.id, run.id, run.topic_masked, run.mode
+        )
         return run, True
 
     async def cancel_run(self, run: ResearchRun) -> ResearchRun:

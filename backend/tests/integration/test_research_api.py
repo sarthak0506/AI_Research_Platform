@@ -63,6 +63,7 @@ async def api(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
                 "sessions": sessions,
                 "valkey": valkey,
                 "stream": settings.JOB_STREAM,
+                "token": token,
             }
     async with sessions() as session:
         await session.execute(
@@ -70,7 +71,12 @@ async def api(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
         )
         await session.execute(delete(User).where(User.id.in_([user.id, other.id])))
         await session.commit()
-    await valkey.delete(settings.JOB_STREAM, f"rl:research:user:{user.id}")
+    await valkey.delete(
+        settings.JOB_STREAM,
+        f"rl:research:user:{user.id}",
+        f"stm:{user.id}:recent",
+        f"stm:{other.id}:recent",
+    )
     await engine.dispose()
 
 
@@ -462,3 +468,55 @@ async def test_plan_approval_answer_is_validated(api: dict[str, Any]) -> None:
     assert r.json()["require_plan_approval"] is True
     entries = await api["valkey"].xrange(api["stream"])
     assert json.loads(entries[-1][1]["payload"])["edits"]["sub_questions"][0]["id"] == "sq1"
+
+
+async def test_recent_queries_are_kept_per_user_and_forgotten(api: dict[str, Any]) -> None:
+    client = api["client"]
+    for topic in ("Solar adoption in Kenya", "Wind power in Chile"):
+        r = await client.post("/api/v1/research", json={"topic": topic}, headers=api["auth"])
+        assert r.status_code == 202, r.text
+    recent = (await client.get("/api/v1/memory/recent-queries", headers=api["auth"])).json()
+    assert [q["topic"] for q in recent] == ["Wind power in Chile", "Solar adoption in Kenya"]
+    other = await client.get("/api/v1/memory/recent-queries", headers=api["other"])
+    assert other.json() == []
+    gone = await client.delete("/api/v1/memory", headers=api["auth"])
+    assert gone.status_code == 200
+    assert gone.json() == {"cache_entries": 0, "recent_queries": 1}
+    after = await client.get("/api/v1/memory/recent-queries", headers=api["auth"])
+    assert after.json() == []
+
+
+async def test_cache_stats_start_empty(api: dict[str, Any]) -> None:
+    r = await api["client"].get("/api/v1/cache/stats", headers=api["auth"])
+    assert r.status_code == 200
+    assert r.json() == {
+        "entries": 0,
+        "reports_served": 0,
+        "lookups": {},
+        "hit_rate": None,
+        "days": 30,
+    }
+
+
+async def test_cache_invalidate_is_admin_only(api: dict[str, Any]) -> None:
+    body = {"reason": "prompt change", "user_id": str(api["user"].id), "stale_only": True}
+    denied = await api["client"].post(
+        "/api/v1/admin/cache/invalidate", json=body, headers=api["auth"]
+    )
+    assert denied.status_code == 403
+    async with api["sessions"]() as session:
+        admin = User(
+            email=f"admin-{uuid.uuid4().hex[:8]}@api.test", password_hash="x", role="admin"
+        )
+        session.add(admin)
+        await session.commit()
+    try:
+        ok = await api["client"].post(
+            "/api/v1/admin/cache/invalidate", json=body, headers=api["token"](admin)
+        )
+        assert ok.status_code == 200, ok.text
+        assert ok.json() == {"invalidated": 0}
+    finally:
+        async with api["sessions"]() as session:
+            await session.execute(delete(User).where(User.id == admin.id))
+            await session.commit()

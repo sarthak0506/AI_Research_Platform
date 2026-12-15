@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.cache.semantic_cache import SemanticCache
 from app.core.settings import Settings
 from app.evaluation.config import EvaluationConfig
 from app.guardrails import GuardrailProvider
@@ -34,6 +35,7 @@ class GraphDeps:
     credibility: CredibilityConfig
     guardrails: GuardrailProvider
     evaluation: EvaluationConfig
+    cache: SemanticCache | None = None  # None: no semantic cache (tests, CACHE_ENABLED=false)
     fetch_concurrency: int = 4
     extras: dict[str, Any] = field(default_factory=dict)
 

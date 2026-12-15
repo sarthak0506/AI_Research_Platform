@@ -135,3 +135,17 @@ def test_evaluation_config_matches_spec(repo_root: Path) -> None:
     assert cfg.judge.alias == "judge"
     modes = load_modes(str(repo_root / "config" / "research_modes.yaml"))
     assert {m: modes[m].judge_calls for m in modes} == {"quick": 1, "standard": 2, "deep": 3}
+
+
+def test_cache_config_matches_spec(repo_root: Path) -> None:
+    """spec §14.4: near misses are logged below the hit threshold; volatile words are listed."""
+    from app.cache.keys import load_cache_config
+    from app.core.settings import Settings
+
+    cfg = load_cache_config(repo_root / "config" / "cache.yaml")
+    hit = Settings.model_fields["CACHE_HIT_THRESHOLD"].default
+    assert hit == 0.93
+    assert 0 < cfg.near_miss_threshold < hit
+    assert cfg.top_k == 5
+    assert {"latest", "price", "news"} <= set(cfg.freshness.volatile)
+    assert not set(cfg.freshness.volatile) & set(cfg.freshness.static)

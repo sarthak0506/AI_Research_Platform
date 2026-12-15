@@ -79,6 +79,20 @@ class _PiiResponse(BaseModel):
     model: str
 
 
+class _NamedEntity(BaseModel):
+    label: str  # place | group | org | date
+    text: str
+
+
+class _EntitiesResult(BaseModel):
+    entities: list[_NamedEntity]
+
+
+class _EntitiesResponse(BaseModel):
+    results: list[_EntitiesResult]
+    model: str
+
+
 @dataclass(frozen=True)
 class PiiMasked:
     masked: str
@@ -130,6 +144,12 @@ class MlServiceClient:
             self._check_count("/pii/mask", len(body.results), len(batch))
             out.extend(PiiMasked(r.masked, [e.entity for e in r.entities]) for r in body.results)
         return out
+
+    async def entities(self, texts: list[str]) -> list[list[tuple[str, str]]]:
+        """(kind, text) per text: places, groups, organisations and dates (spaCy NER)."""
+        body = await self._post("/entities", {"texts": texts}, _EntitiesResponse, GUARD_TIMEOUT_S)
+        self._check_count("/entities", len(body.results), len(texts))
+        return [[(e.label, e.text) for e in r.entities] for r in body.results]
 
     def _check_count(self, path: str, got: int, sent: int) -> None:
         if got != sent:

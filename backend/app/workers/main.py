@@ -10,6 +10,8 @@ from pathlib import Path
 import httpx
 import structlog
 
+from app.cache.keys import load_cache_config
+from app.cache.semantic_cache import SemanticCache
 from app.core.logging import configure_logging
 from app.core.settings import Settings, get_settings
 from app.core.valkey import make_valkey
@@ -92,6 +94,11 @@ async def run() -> None:
             credibility=load_credibility(Path(settings.CREDIBILITY_PATH)),
             modes=load_modes(settings.RESEARCH_MODES_PATH),
             evaluation=load_evaluation_config(settings.EVALUATION_CONFIG_PATH),
+            cache=SemanticCache(
+                sessions, valkey, ml, settings, load_cache_config(settings.CACHE_CONFIG_PATH)
+            )
+            if settings.CACHE_ENABLED
+            else None,
         )
         graph = build_graph(deps, checkpointer)
         consumer = f"{socket.gethostname()}-{os.getpid()}"

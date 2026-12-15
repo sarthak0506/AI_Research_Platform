@@ -1,0 +1,14 @@
+# Semantic cache (spec §14.4). Thresholds and TTLs come from .env (CACHE_*); this file holds the
+# rules that are not single numbers. Change `version` when a rule changes.
+version: 1
+near_miss_threshold: 0.75      # below CACHE_HIT_THRESHOLD but at least this: logged as near_miss
+top_k: 5                       # candidates compared after the vector search
+
+# Freshness class of a query decides how long its cached report may be served:
+# volatile CACHE_TTL_VOLATILE_DAYS (2), slow CACHE_TTL_SLOW_DAYS (14), static CACHE_TTL_STATIC_DAYS (60).
+# A query that names the current year is volatile. Anything matching neither list is slow.
+freshness:
+  volatile: [latest, today, this week, this month, current, currently, right now, live,
+             price, prices, stock, share price, news, breaking, election, forecast]
+  static: [history, historical, definition, define, what is, explain, origin, origins,
+           theory, principles]

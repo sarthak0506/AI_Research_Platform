@@ -28,6 +28,7 @@ from app.core.settings import Settings
 from app.tools.ml_client import MlServiceError
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import instrument
+from app.workflows.nodes.cache import cache_lookup
 from app.workflows.nodes.evaluate import evaluate
 from app.workflows.nodes.persist import persist
 from app.workflows.routing import route_after_verify
@@ -37,7 +38,7 @@ CHECKPOINT_SCHEMA = "langgraph"
 
 # I/O nodes are retried on transient errors (plan T4.7); LLM nodes are not: the client already
 # retries and falls back per call, and the runner redelivers when every model is unavailable.
-IO_NODES = frozenset({"search_subquestion", "rank_and_select", "persist"})
+IO_NODES = frozenset({"cache_lookup", "search_subquestion", "rank_and_select", "persist"})
 
 
 def is_transient(exc: BaseException) -> bool:
@@ -61,6 +62,7 @@ RETRY = RetryPolicy(
 
 # Node name, agent label, function. Edges are in ``build_graph``.
 NODES = [
+    ("cache_lookup", "cache", cache_lookup),
     ("plan_research", "planner", plan_research),
     ("approve_plan", "human", approve_plan),
     ("search_subquestion", "search", search_subquestion),
@@ -85,7 +87,12 @@ def build_graph(
             instrument(name, agent, fn, deps),
             retry_policy=RETRY if name in IO_NODES else None,
         )
-    builder.add_edge(START, "plan_research")
+    builder.add_edge(START, "cache_lookup")
+    builder.add_conditional_edges(
+        "cache_lookup",
+        lambda s: END if s.get("cache_hit") else "plan_research",
+        ["plan_research", END],
+    )
     builder.add_edge("plan_research", "approve_plan")
     builder.add_conditional_edges(
         "approve_plan", lambda s: fan_out_search(s, deps), ["search_subquestion"]

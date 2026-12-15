@@ -20,6 +20,8 @@ from typing import Any, cast
 
 import pytest
 import pytest_asyncio
+from app.cache.keys import load_cache_config
+from app.cache.semantic_cache import SemanticCache, run_versions
 from app.core.errors import ApiError
 from app.core.settings import Settings
 from app.db.models import (
@@ -431,6 +433,7 @@ async def _run(
     kind: str = "start",
     payload: dict[str, Any] | None = None,
     require_plan_approval: bool | None = None,
+    cache: SemanticCache | None = None,
 ) -> tuple[uuid.UUID, JobOutcome | Exception, HtmlFetcher]:
     sessions = env["sessions"]
     if run_id is None:
@@ -466,6 +469,7 @@ async def _run(
         credibility=load_credibility(CONFIG_DIR / "credibility.yaml"),
         guardrails=LocalGuardrailProvider(cast(MlServiceClient, FakeMl())),
         evaluation=load_evaluation_config(CONFIG_DIR / "evaluation.yaml"),
+        cache=cache,
     )
     env["deps"] = deps
     async with open_checkpointer(env["settings"]) as saver:
@@ -574,6 +578,7 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
             )
         ).all()
         assert set(nodes) == {
+            "cache_lookup",
             "plan_research",
             "approve_plan",
             "search_subquestion",
@@ -616,6 +621,51 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
             )
         ).all()
         assert set(failed) <= set(metrics)  # failed checks are queryable
+
+
+class CacheMl(HashEmbedder, FakeMl):
+    """Hash embeddings plus the guard fake's entities, for the semantic cache."""
+
+
+async def test_cache_hit_serves_the_earlier_report_without_llm_calls(env: dict[str, Any]) -> None:
+    first_id, _, _ = await _run(env, ScriptedLlm())
+    async with env["sessions"]() as session:
+        first = await session.get(ResearchRun, first_id)
+        report_id = await session.scalar(select(Report.id).where(Report.run_id == first_id))
+    assert first is not None
+    assert report_id is not None
+    cache = SemanticCache(
+        env["sessions"],
+        env["valkey"],
+        cast(MlServiceClient, CacheMl()),
+        env["settings"],
+        load_cache_config(CONFIG_DIR / "cache.yaml"),
+    )
+    await cache.store(
+        run_id=first_id,
+        user_id=env["user"].id,
+        report_id=report_id,
+        query=first.topic_masked,
+        mode="quick",
+        versions=run_versions(first, env["settings"]),
+        quality=80.0,
+    )
+    try:
+        llm = ScriptedLlm()
+        second_id, outcome, fetcher = await _run(env, llm, cache=cache)
+        assert outcome == JobOutcome.COMPLETED
+        assert sum(llm.calls.values()) == 0
+        assert fetcher.fetched == []
+        async with env["sessions"]() as session:
+            second = await session.get(ResearchRun, second_id)
+        assert second is not None
+        assert (second.status, second.cache_hit) == ("completed", True)
+        assert second.served_from_report_id == report_id
+        kinds = [f["type"] for _, f in await env["valkey"].xrange(f"run:{second_id}:events")]
+        assert "cache_hit" in kinds
+        assert "report_ready" in kinds
+    finally:
+        await cache.forget_user(env["user"].id)
 
 
 async def test_evaluation_replay_does_not_call_the_judge_again(env: dict[str, Any]) -> None:

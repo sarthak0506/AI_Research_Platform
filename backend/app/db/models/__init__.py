@@ -1,4 +1,5 @@
 from app.db.models.base import Base
+from app.db.models.cache import CacheLookup, SemanticCacheEntry
 from app.db.models.evaluation import Evaluation, EvaluationMetric
 from app.db.models.guardrail import GuardrailEvent
 from app.db.models.llm import LlmCall
@@ -19,6 +20,7 @@ __all__ = [
     "ROLES",
     "AgentExecution",
     "Base",
+    "CacheLookup",
     "Claim",
     "Evaluation",
     "EvaluationMetric",
@@ -29,6 +31,7 @@ __all__ = [
     "Report",
     "ResearchRun",
     "RunSource",
+    "SemanticCacheEntry",
     "Source",
     "SourceChunk",
     "SubQuestion",

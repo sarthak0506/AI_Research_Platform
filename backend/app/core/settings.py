@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     EVALUATION_CONFIG_PATH: str = "/app/config/evaluation.yaml"
     EVALUATION_ENABLED: bool = True  # False: no judge calls; evidence metrics still run
     CACHE_MIN_QUALITY: float = 75.0  # spec §17.5: reuse needs an overall score at least this
+    # semantic cache (spec §14.4): private per user; shared scope is not built yet
+    CACHE_ENABLED: bool = True
+    CACHE_CONFIG_PATH: str = "/app/config/cache.yaml"
+    CACHE_HIT_THRESHOLD: float = Field(default=0.93, ge=0.5, le=1.0)
+    CACHE_TTL_VOLATILE_DAYS: int = Field(default=2, ge=1)
+    CACHE_TTL_SLOW_DAYS: int = Field(default=14, ge=1)
+    CACHE_TTL_STATIC_DAYS: int = Field(default=60, ge=1)
+    STM_RECENT_QUERIES_TTL_DAYS: int = Field(default=7, ge=1)
     RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)
     USER_DAILY_RESEARCH_QUOTA: int = Field(default=10, gt=0)
     USER_DAILY_TOKEN_QUOTA: int = Field(default=300_000, gt=0)
