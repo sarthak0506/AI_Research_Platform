@@ -13,6 +13,7 @@ from app.evaluation.config import EvaluationConfig
 from app.guardrails import GuardrailProvider
 from app.llm.client import LlmClient
 from app.observability.events import RunEventStream
+from app.observability.tracing import NOOP, Tracer
 from app.prompts.registry import PromptRegistry
 from app.research.credibility import CredibilityConfig
 from app.tools.fetch import SafeFetcher
@@ -36,6 +37,7 @@ class GraphDeps:
     guardrails: GuardrailProvider
     evaluation: EvaluationConfig
     cache: SemanticCache | None = None  # None: no semantic cache (tests, CACHE_ENABLED=false)
+    tracer: Tracer = NOOP  # Langfuse spans per node; the no-op tracer unless tracing is on
     fetch_concurrency: int = 4
     extras: dict[str, Any] = field(default_factory=dict)
 

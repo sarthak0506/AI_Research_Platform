@@ -323,6 +323,11 @@ async def _evaluate(
         for m in metrics
     ]
     await _store(deps, evaluation, rows, judge_called=judge.calls > 0)
+    if result.overall is not None:  # scores on the run's trace (no-op unless tracing is on)
+        deps.tracer.score(state["run_id"], "overall", result.overall, comment=result.band)
+    for m in metrics:
+        if m.score is not None:
+            deps.tracer.score(state["run_id"], f"metric_{m.name}", m.score, comment=m.label)
     if eligibility.eligible and deps.cache is not None:
         await _cache(deps, state, run_id, report_id, result.overall)
     await deps.events.append(

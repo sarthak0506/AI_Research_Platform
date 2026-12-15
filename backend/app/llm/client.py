@@ -28,6 +28,7 @@ from app.llm.structured import (
 )
 from app.llm.usage import LlmCallRecord, current_execution_id, estimate_cost_usd, provider_of
 from app.observability import metrics
+from app.observability.tracing import NOOP, Tracer
 
 Messages = list[dict[str, str]]
 HOSTED_CONCURRENCY = 2
@@ -91,11 +92,12 @@ class LlmResult[T: BaseModel]:
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
+@dataclass
 class _CallInfo:
     alias: str
     ctx: CallContext
     fallback_used: bool
+    generation: Any = None  # the open tracing generation of the current attempt, if any
 
 
 FallbackHook = Callable[[CallContext, str, str], Awaitable[None]]
@@ -121,11 +123,13 @@ class LlmClient:
         recorder: Recorder | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         override_source: Callable[[], Awaitable[dict[str, AliasOverride]]] | None = None,
+        tracer: Tracer = NOOP,
     ) -> None:
         self.config, self.quota, self.breaker, self.http = config, quota, breaker, http
         self.api_key = api_key
         self.overrides = overrides or {}
         self.override_source = override_source  # admin overrides, read before each call
+        self.tracer = tracer
         self.on_fallback = on_fallback
         self.recorder = recorder
         self.sleep = sleep
@@ -213,6 +217,15 @@ class LlmClient:
         while attempt < 2:  # the second attempt is the single repair call
             attempt += 1
             call_started = time.monotonic()
+            info.generation = self.tracer.generation_start(
+                info.alias,
+                profile.id,
+                provider=provider_of(profile.id),
+                attempt=attempt,
+                prompt_name=info.ctx.prompt_name,
+                prompt_version=info.ctx.prompt_version,
+                messages=convo,
+            )
             try:
                 response = await self.http.post(
                     "/chat/completions",
@@ -315,6 +328,15 @@ class LlmClient:
         output_tokens: int = 0,
     ) -> None:
         provider, latency_s = provider_of(profile.id), time.monotonic() - started
+        cost = estimate_cost_usd(profile, input_tokens, output_tokens)
+        self.tracer.generation_end(
+            info.generation,
+            status=status,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=float(cost),
+        )
+        info.generation = None
         metrics.LLM_CALLS_TOTAL.labels(info.alias, provider, status).inc()
         metrics.LLM_LATENCY_SECONDS.labels(info.alias, profile.id, provider).observe(latency_s)
         if input_tokens or output_tokens:
@@ -335,7 +357,7 @@ class LlmClient:
                 http_status=response.status_code if response is not None else None,
                 fallback_used=info.fallback_used,
                 attempt=attempt,
-                est_cost_usd=estimate_cost_usd(profile, input_tokens, output_tokens),
+                est_cost_usd=cost,
                 run_id=info.ctx.run_id,
                 prompt_name=info.ctx.prompt_name,
                 prompt_version=info.ctx.prompt_version,

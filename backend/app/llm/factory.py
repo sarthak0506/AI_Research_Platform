@@ -12,6 +12,7 @@ from app.llm.aliases import AliasOverride, load_llm_config
 from app.llm.breaker import CircuitBreaker
 from app.llm.client import FallbackHook, LlmClient, Recorder
 from app.llm.quota import QuotaManager
+from app.observability.tracing import NOOP, Tracer
 
 
 def build_llm_client(
@@ -24,6 +25,7 @@ def build_llm_client(
     overrides: dict[str, AliasOverride] | None = None,
     env: Mapping[str, str] | None = None,
     override_source: Callable[[], Awaitable[dict[str, AliasOverride]]] | None = None,
+    tracer: Tracer = NOOP,
 ) -> LlmClient:
     config = load_llm_config(Path(settings.LLM_CONFIG_PATH), os.environ if env is None else env)
     return LlmClient(
@@ -36,4 +38,5 @@ def build_llm_client(
         on_fallback=on_fallback,
         overrides=overrides,
         override_source=override_source,
+        tracer=tracer,
     )

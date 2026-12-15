@@ -1,5 +1,6 @@
 """Worker job handler: start or resume a run's graph from its last checkpoint (spec §6.5)."""
 
+import asyncio
 import hashlib
 import uuid
 from datetime import UTC, datetime
@@ -45,6 +46,8 @@ class ResearchJobHandler:
         outcome = await self._handle(job)
         if before is not None and before not in TERMINAL and outcome != JobOutcome.AWAITING_INPUT:
             await self._count_end(job.run_id)  # this job ended the run: count it once
+        if self.deps.tracer.enabled:
+            await asyncio.to_thread(self.deps.tracer.flush)  # the run's trace is visible now
         return outcome
 
     async def _status(self, run_id: str) -> str | None:

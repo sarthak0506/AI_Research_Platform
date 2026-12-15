@@ -24,6 +24,7 @@ from app.llm.overrides import DbOverrideSource
 from app.llm.usage import UsageRecorder
 from app.observability import metric_hooks, metrics
 from app.observability.events import RunEventStream
+from app.observability.tracing import build_tracer
 from app.prompts.registry import PromptRegistry
 from app.research.credibility import load_credibility
 from app.tools.fetch import FetchConfig, SafeFetcher
@@ -68,6 +69,8 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
         loop.add_signal_handler(sig, stop.set)
     metric_hooks.install()
     metrics.serve(settings.METRICS_PORT)
+    tracer = build_tracer(settings)
+    log.info("tracing", enabled=tracer.enabled, masked=tracer.mask)
     enabled = [n for n in settings.search_providers if n in PROVIDER_NAMES]
     if unknown := [n for n in settings.search_providers if n not in PROVIDER_NAMES]:
         log.warning("search_providers_unknown", skipped=unknown)
@@ -87,6 +90,7 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
                 gateway_http,
                 recorder=UsageRecorder(sessions),
                 override_source=DbOverrideSource(sessions),
+                tracer=tracer,
             ),
             prompts=PromptRegistry(),
             providers=build_providers(
@@ -111,6 +115,7 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
             )
             if settings.CACHE_ENABLED
             else None,
+            tracer=tracer,
         )
         if customize is not None:
             deps = customize(deps)
@@ -124,6 +129,7 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
         sweeper = asyncio.create_task(_expire_awaiting(deps, stop))
         await worker.run_forever(stop)
         await sweeper
+    await asyncio.to_thread(tracer.flush)  # send buffered spans before the process exits
     await valkey.aclose()
     await engine.dispose()
 

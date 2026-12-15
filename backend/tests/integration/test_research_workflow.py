@@ -47,6 +47,7 @@ from app.llm.aliases import load_llm_config
 from app.llm.client import LlmClient, LlmResult
 from app.llm.usage import current_execution_id
 from app.observability.events import RunEventStream
+from app.observability.tracing import NOOP, LangfuseTracer, Tracer, langfuse_trace_id
 from app.prompts.registry import PromptRegistry
 from app.reports.sections import SECTIONS
 from app.research.credibility import load_credibility
@@ -434,6 +435,7 @@ async def _run(
     payload: dict[str, Any] | None = None,
     require_plan_approval: bool | None = None,
     cache: SemanticCache | None = None,
+    tracer: Tracer = NOOP,
 ) -> tuple[uuid.UUID, JobOutcome | Exception, HtmlFetcher]:
     sessions = env["sessions"]
     if run_id is None:
@@ -470,6 +472,7 @@ async def _run(
         guardrails=LocalGuardrailProvider(cast(MlServiceClient, FakeMl())),
         evaluation=load_evaluation_config(CONFIG_DIR / "evaluation.yaml"),
         cache=cache,
+        tracer=tracer,
     )
     env["deps"] = deps
     async with open_checkpointer(env["settings"]) as saver:
@@ -621,6 +624,46 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
             )
         ).all()
         assert set(failed) <= set(metrics)  # failed checks are queryable
+
+
+async def test_run_is_one_trace_with_a_span_per_node_and_scores(env: dict[str, Any]) -> None:
+    """With tracing on, a run is one Langfuse trace: a span per node and the evaluation scores
+    (spans go to an in-memory exporter; scores are captured)."""
+    from langfuse import Langfuse
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    client = Langfuse(
+        public_key=f"pk-lf-itest-{uuid.uuid4().hex}",
+        secret_key="sk-lf-itest",  # pragma: allowlist secret
+        host="http://127.0.0.1:9",
+        span_exporter=exporter,
+        tracer_provider=TracerProvider(),
+    )
+    scores: list[tuple[str, str, float]] = []
+
+    class Recording(LangfuseTracer):
+        def score(self, run_id: str, name: str, value: float, comment: str | None = None) -> None:
+            scores.append((run_id, name, value))
+
+    tracer = Recording(client, mask=True)
+    run_id, outcome, _ = await _run(env, ScriptedLlm(), tracer=tracer)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    client.flush()
+    spans = exporter.get_finished_spans()
+    assert {s.context.trace_id for s in spans} == {int(langfuse_trace_id(str(run_id)), 16)}
+    names = [s.name for s in spans]
+    for node in ("plan_research", "search_subquestion", "write_report", "verify", "evaluate"):
+        assert node in names, names
+    assert names.count("search_subquestion") == 3  # one span per sub-question branch
+    async with env["sessions"]() as session:
+        executions = await session.scalar(
+            select(func.count()).where(AgentExecution.run_id == run_id)
+        )
+    assert len(spans) == executions  # exactly one span per recorded node execution
+    assert "overall" in {n for _, n, _ in scores}
+    assert all(r == str(run_id) for r, _, _ in scores)
 
 
 async def test_run_completion_increments_research_runs_total(env: dict[str, Any]) -> None:

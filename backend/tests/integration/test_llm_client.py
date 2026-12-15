@@ -11,6 +11,7 @@ from app.llm.breaker import CircuitBreaker
 from app.llm.client import CallContext, GatewayRequestError, LlmClient, NodeError
 from app.llm.quota import QuotaManager
 from app.llm.usage import LlmCallRecord, current_execution_id
+from app.observability.tracing import Tracer
 from app.schemas.plan import ResearchPlan
 from valkey.asyncio import Valkey
 
@@ -335,3 +336,40 @@ async def test_calls_attributed_to_the_current_node_execution(valkey: Valkey, un
 
     await asyncio.gather(branch("exec-a"), branch("exec-b"))
     assert sorted(r.agent_execution_id or "" for r in records) == ["exec-a", "exec-b"]
+
+
+class RecordingTracer(Tracer):
+    """Collects generation starts and ends (the Langfuse tracer is tested in unit tests)."""
+
+    enabled = True
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def generation_start(self, alias: str, model: str, **kw: object) -> object:
+        handle = {"alias": alias, "model": model, **kw}
+        self.events.append(("start", handle))
+        return handle
+
+    def generation_end(self, handle: object, **kw: object) -> None:
+        self.events.append(("end", {"of": handle, **kw}))
+
+
+async def test_each_attempt_is_one_generation_with_usage(valkey: Valkey, unique: str) -> None:
+    gw = Gateway(
+        {
+            "groq/large": [httpx.Response(503, json={"error": "down"})],
+            "gemini/gemma": [ok(json.dumps(PLAN), prompt_tokens=70, completion_tokens=20)],
+        }
+    )
+    client = _client(valkey, unique, gw, [])
+    tracer = client.tracer = RecordingTracer()
+    await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
+    kinds = [kind for kind, _ in tracer.events]
+    assert kinds == ["start", "end", "start", "end"]  # opened before the request, closed after
+    first, second = tracer.events[1][1], tracer.events[3][1]
+    assert first["status"] == "http_503"
+    assert first["of"]["model"] == "groq/large"  # type: ignore[index]
+    assert second["status"] == "ok"
+    assert second["of"]["model"] == "gemini/gemma"  # type: ignore[index]
+    assert (second["input_tokens"], second["output_tokens"]) == (70, 20)

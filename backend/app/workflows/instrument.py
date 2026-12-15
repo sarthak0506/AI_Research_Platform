@@ -77,7 +77,10 @@ def instrument(
         started = time.monotonic()
         token = current_execution_id.set(str(execution.id))
         try:
-            result = await fn(state, deps)
+            with deps.tracer.node_span(
+                run_id, name, state.get("sq_id"), expected=(GraphBubbleUp, RunCancelled)
+            ):
+                result = await fn(state, deps)
         except GraphBubbleUp:  # an interrupt: the node runs again when the user answers
             await _finish(deps, execution.id, started, "awaiting_input", {})
             raise
