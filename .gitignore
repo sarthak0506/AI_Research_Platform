@@ -25,3 +25,6 @@ security-evaluation/results/
 .idea/
 .vscode/
 docker-compose.override.yml
+
+# Local CI rehearsal clone
+.ci-rehearsal/
