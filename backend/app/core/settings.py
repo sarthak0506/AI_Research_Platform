@@ -1,5 +1,6 @@
 """Typed application settings read from the environment (values come from `.env` via Compose)."""
 
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -146,4 +147,8 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    """Settings from the environment. With SECRETS_DIR set (prod-like mode: Compose secrets in
+    /run/secrets), a value missing from the environment is read from the file of that name."""
+    secrets_dir = os.environ.get("SECRETS_DIR") or None
+    # `_secrets_dir` is a pydantic-settings init option the type checker does not see
+    return Settings(_secrets_dir=secrets_dir)  # type: ignore[call-arg]

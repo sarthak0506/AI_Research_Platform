@@ -1,0 +1,138 @@
+# Prod-like overlay (spec §23.1). `make up-prod` runs the core stack as its own Compose project
+# (researchos-prod: separate volumes, other ports) with:
+#   - built images and the nginx UI (as in dev; nothing is bind-mounted, nothing reloads),
+#   - APP_ENV=prod_like, API docs off, self-registration off (the seeded admin adds users),
+#   - every secret as a file in /run/secrets (Compose secrets), never as an environment
+#     variable of the container: `docker inspect` shows no secret value.
+# The values still come from `.env`; Compose reads them when it creates the containers.
+# The model cache volume of the dev stack is reused (models are not downloaded twice).
+
+x-app-secrets: &app-secrets
+  SECRETS_DIR: /run/secrets   # pydantic-settings reads a missing variable from this folder
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: !reset null
+      POSTGRES_MIGRATOR_PASSWORD: !reset null
+      POSTGRES_APP_PASSWORD: !reset null
+      POSTGRES_READONLY_PASSWORD: !reset null
+      POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
+      POSTGRES_MIGRATOR_PASSWORD_FILE: /run/secrets/POSTGRES_MIGRATOR_PASSWORD
+      POSTGRES_APP_PASSWORD_FILE: /run/secrets/POSTGRES_APP_PASSWORD
+      POSTGRES_READONLY_PASSWORD_FILE: /run/secrets/POSTGRES_READONLY_PASSWORD
+    secrets:
+      [POSTGRES_PASSWORD, POSTGRES_MIGRATOR_PASSWORD, POSTGRES_APP_PASSWORD, POSTGRES_READONLY_PASSWORD]
+
+  valkey:
+    # The image's own entrypoint still runs (and drops root); only the password comes from a file.
+    entrypoint:
+      - tini
+      - --
+      - sh
+      - -c
+      - >-
+        exec docker-entrypoint.sh valkey-server /usr/local/etc/valkey/valkey.conf
+        --requirepass "$$(cat /run/secrets/VALKEY_PASSWORD)" --maxmemory "$$VALKEY_MAXMEMORY"
+    command: !reset []
+    environment:
+      VALKEY_PASSWORD: !reset null
+      VALKEY_MAXMEMORY: ${VALKEY_MAXMEMORY}
+    secrets: [VALKEY_PASSWORD]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli --no-auth-warning -a \"$$(cat /run/secrets/VALKEY_PASSWORD)\" ping | grep -q PONG"]
+
+  searxng:
+    entrypoint:
+      - sh
+      - -c
+      - 'export SEARXNG_SECRET="$$(cat /run/secrets/SEARXNG_SECRET)"; exec /usr/local/searxng/entrypoint.sh'
+    environment:
+      SEARXNG_SECRET: !reset null
+    secrets: [SEARXNG_SECRET]
+
+  gateway:
+    # Bifrost reads its keys from the environment: they are exported from the files inside the
+    # process only, so the container's configuration holds none of them.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        for name in LLM_API_KEY FALLBACK_1_API_KEY FALLBACK_2_API_KEY GATEWAY_API_KEY
+        GATEWAY_ADMIN_PASSWORD; do export "$$name=$$(cat /run/secrets/$$name)"; done;
+        exec /app/docker-entrypoint.sh /app/main
+    environment:
+      LLM_API_KEY: !reset null
+      FALLBACK_1_API_KEY: !reset null
+      FALLBACK_2_API_KEY: !reset null
+      GATEWAY_API_KEY: !reset null
+      GATEWAY_ADMIN_PASSWORD: !reset null
+    secrets: [LLM_API_KEY, FALLBACK_1_API_KEY, FALLBACK_2_API_KEY, GATEWAY_API_KEY, GATEWAY_ADMIN_PASSWORD]
+
+  migrate:
+    environment:
+      <<: *app-secrets
+      POSTGRES_APP_PASSWORD: !reset null
+      POSTGRES_MIGRATOR_PASSWORD: !reset null
+      INITIAL_ADMIN_PASSWORD: !reset null
+    secrets: [POSTGRES_APP_PASSWORD, POSTGRES_MIGRATOR_PASSWORD, INITIAL_ADMIN_PASSWORD]
+
+  api:
+    environment:
+      <<: *app-secrets
+      APP_ENV: prod_like
+      API_DOCS_ENABLED: "false"
+      REGISTRATION_ENABLED: "false"
+      LOG_FORMAT: json
+      INTERNAL_SERVICE_TOKEN: !reset null
+      JWT_SECRET: !reset null
+      POSTGRES_APP_PASSWORD: !reset null
+      VALKEY_PASSWORD: !reset null
+      GATEWAY_API_KEY: !reset null
+    secrets: [INTERNAL_SERVICE_TOKEN, JWT_SECRET, POSTGRES_APP_PASSWORD, VALKEY_PASSWORD, GATEWAY_API_KEY]
+
+  worker:
+    environment:
+      <<: *app-secrets
+      APP_ENV: prod_like
+      LOG_FORMAT: json
+      LANGFUSE_PUBLIC_KEY: !reset null
+      LANGFUSE_SECRET_KEY: !reset null
+      POSTGRES_APP_PASSWORD: !reset null
+      VALKEY_PASSWORD: !reset null
+      GATEWAY_API_KEY: !reset null
+      OPENALEX_API_KEY: !reset null
+      SEMANTIC_SCHOLAR_API_KEY: !reset null
+    secrets:
+      - LANGFUSE_PUBLIC_KEY
+      - LANGFUSE_SECRET_KEY
+      - POSTGRES_APP_PASSWORD
+      - VALKEY_PASSWORD
+      - GATEWAY_API_KEY
+      - OPENALEX_API_KEY
+      - SEMANTIC_SCHOLAR_API_KEY
+
+secrets:
+  POSTGRES_PASSWORD: { environment: POSTGRES_PASSWORD }
+  POSTGRES_MIGRATOR_PASSWORD: { environment: POSTGRES_MIGRATOR_PASSWORD }
+  POSTGRES_APP_PASSWORD: { environment: POSTGRES_APP_PASSWORD }
+  POSTGRES_READONLY_PASSWORD: { environment: POSTGRES_READONLY_PASSWORD }
+  VALKEY_PASSWORD: { environment: VALKEY_PASSWORD }
+  SEARXNG_SECRET: { environment: SEARXNG_SECRET }
+  LLM_API_KEY: { environment: LLM_API_KEY }
+  FALLBACK_1_API_KEY: { environment: FALLBACK_1_API_KEY }
+  FALLBACK_2_API_KEY: { environment: FALLBACK_2_API_KEY }
+  GATEWAY_API_KEY: { environment: GATEWAY_API_KEY }
+  GATEWAY_ADMIN_PASSWORD: { environment: GATEWAY_ADMIN_PASSWORD }
+  INITIAL_ADMIN_PASSWORD: { environment: INITIAL_ADMIN_PASSWORD }
+  INTERNAL_SERVICE_TOKEN: { environment: INTERNAL_SERVICE_TOKEN }
+  JWT_SECRET: { environment: JWT_SECRET }
+  LANGFUSE_PUBLIC_KEY: { environment: LANGFUSE_PUBLIC_KEY }
+  LANGFUSE_SECRET_KEY: { environment: LANGFUSE_SECRET_KEY }
+  OPENALEX_API_KEY: { environment: OPENALEX_API_KEY }
+  SEMANTIC_SCHOLAR_API_KEY: { environment: SEMANTIC_SCHOLAR_API_KEY }
+
+volumes:
+  hf-cache:   # the dev stack's model cache; external, so `down -v` here never deletes it
+    external: true
+    name: ${PROD_HF_CACHE_VOLUME:-researchos_hf-cache}

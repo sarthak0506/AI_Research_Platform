@@ -68,6 +68,9 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 | `smoke` / `smoke-live` | Tests against the running stack / live Groq checks |
 | `llm-check` | One real planner call through the gateway; `make llm-check TOPIC="..."` |
 | `integration` | Tests that run inside the Compose network against real services |
+| `coverage` | Unit + integration coverage combined; fails below 80 % on `app/` or 90 % on critical modules |
+| `up-prod` / `down-prod` | Prod-like stack (own project and volumes; docs and sign-up off; secrets as files; UI on 127.0.0.1:25173) |
+| `backup` | `pg_dump` + Valkey snapshot into `backups/<time>/`; `PROJECT=researchos-prod` for prod-like ([restore](docs/runbooks/restore-backup.md)) |
 | `security-eval` | Isolated security evaluation: starts the separate `researchos-sec` project (throw-away secrets, internal network only, no LLM), runs the suite, deletes the stack, then runs `security-import` |
 | `security-import` / `security-down` | Post new results files to the main API (needs `make up`) / remove an interrupted security stack |
 | `reset` | Delete all ResearchOS data volumes (asks first) |

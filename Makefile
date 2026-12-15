@@ -14,7 +14,7 @@ SEC_IMPORT_URL ?=
 SEC_COMPOSE = SEC_UID=$$(id -u) SEC_GID=$$(id -g) APP_VERSION=$$(git describe --always --dirty) \
 	SEC_GATEWAY_MODE=stub_only docker compose -f infrastructure/compose/security.yml --env-file $(SEC_ENV)
 
-.PHONY: security-eval security-import security-down up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: coverage up-prod down-prod backup security-eval security-import security-down up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
@@ -88,14 +88,29 @@ ps: ## Show service status
 logs: ## Follow logs, e.g. make logs s=gateway
 	$(COMPOSE) logs -f $(s)
 
-compose-check: ## Validate docker-compose.yml against .env.example
+compose-check: ## Validate the Compose files (dev, prod-like, security) against .env.example
 	$(COMPOSE) --env-file .env.example config --quiet
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml --profile core --env-file .env.example config --quiet
+	$(COMPOSE) -f infrastructure/compose/security.yml --env-file .env.example config --quiet
 
 smoke: ## Smoke tests against the running stack (no Groq calls)
 	cd backend && uv run pytest -m "smoke and not live"
 
 integration: ## Integration tests inside the Compose network (queue, events) against real services
 	$(COMPOSE) --profile core --profile test run --rm --build tests
+
+# Each run overwrites its own data file; `combine --keep` writes a fresh combined file.
+COV = backend/.cov
+coverage: ## Unit + integration coverage, combined; fails below 80 % on app/ or 90 % on critical modules
+	mkdir -p $(COV)
+	cd backend && COVERAGE_FILE=.cov/unit uv run pytest -q --cov --cov-report=
+	$(COMPOSE) --profile core --profile test run --rm --build --user "$$(id -u):$$(id -g)" \
+		-v "$$PWD/$(COV):/cov" -e COVERAGE_FILE=/cov/integration tests \
+		pytest tests/integration -m integration -q -p no:cacheprovider --cov --cov-report=
+	cd backend && COVERAGE_FILE=.cov/combined uv run coverage combine --keep -q .cov/unit .cov/integration
+	cd backend && COVERAGE_FILE=.cov/combined uv run coverage report --skip-covered --sort=cover | tail -30
+	cd backend && COVERAGE_FILE=.cov/combined uv run coverage json -q -o .cov/coverage.json
+	python3 scripts/coverage_gate.py $(COV)/coverage.json
 
 acceptance: ## Live acceptance runs through the API (uses LLM quota; resumable), e.g. make acceptance MODE=standard TOPICS=a,b,c
 	cd backend && uv run python -m evals.runner --mode $(or $(MODE),standard) --topics $(or $(TOPICS),india-genai-employment,india-ev-two-wheelers,rooftop-solar-kenya) --check acceptance
@@ -134,6 +149,22 @@ e2e: e2e-up ## Playwright suite against the end-to-end stack; PW_CHANNEL=chrome 
 
 e2e-down: ## Stop the end-to-end stack and delete its data (the shared model cache is kept)
 	$(E2E_COMPOSE) down -v --remove-orphans
+
+# Prod-like (spec §23.1): its own project, volumes and ports, so it can run beside the dev stack.
+PROD_API_PORT ?= 28000
+PROD_FRONTEND_PORT ?= 25173
+PROD_COMPOSE = API_PORT=$(PROD_API_PORT) FRONTEND_PORT=$(PROD_FRONTEND_PORT) GATEWAY_ADMIN_PORT=28180 \
+	WEB_SUBNET=10.231.242.0/28 FRONTEND_PROXY_IP=10.231.242.10 \
+	docker compose -p researchos-prod -f docker-compose.yml -f docker-compose.prod.yml --profile core
+
+up-prod: env-check ## Prod-like stack: API docs and sign-up off, secrets as files (UI on 127.0.0.1:25173)
+	$(PROD_COMPOSE) up -d --build --wait
+
+down-prod: ## Stop the prod-like stack (its data volumes are kept)
+	$(PROD_COMPOSE) down --remove-orphans
+
+backup: ## pg_dump + Valkey RDB of a running stack into ./backups/<UTC time>/; PROJECT=researchos-prod for prod-like
+	scripts/backup.sh $(or $(PROJECT),researchos)
 
 security-eval: ## Isolated security evaluation: start researchos-sec, run the suite, delete it, import results
 	python3 scripts/security_env.py $(SEC_ENV)

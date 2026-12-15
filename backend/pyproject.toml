@@ -47,6 +47,13 @@ markers = [
     "integration: runs inside the Compose network against real services (make integration)",
 ]
 
+[tool.coverage.run]
+source = ["app"]
+relative_files = true   # unit (host) and integration (container, /app) runs combine
+
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:", "raise NotImplementedError"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
@@ -63,6 +70,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.0.0",
     "respx>=0.23.1",
     "types-pyyaml>=6.0.12.20261206",
 ]

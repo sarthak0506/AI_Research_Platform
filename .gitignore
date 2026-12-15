@@ -36,3 +36,5 @@ docker-compose.override.yml
 
 # research reports saved by `make research`
 /reports/
+backend/.cov/
+/backups/

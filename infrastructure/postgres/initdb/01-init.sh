@@ -3,6 +3,15 @@
 # Changing this file later has no effect on an existing volume: use `make reset`.
 set -euo pipefail
 
+# Prod-like mode passes the role passwords as files (POSTGRES_*_PASSWORD_FILE), the way the
+# image itself reads POSTGRES_PASSWORD_FILE.
+for name in POSTGRES_MIGRATOR_PASSWORD POSTGRES_APP_PASSWORD POSTGRES_READONLY_PASSWORD; do
+  file_var="${name}_FILE"
+  if [ -n "${!file_var:-}" ]; then
+    export "$name=$(cat "${!file_var}")"
+  fi
+done
+
 psql -v ON_ERROR_STOP=1 \
   --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   -v db="$POSTGRES_DB" \
