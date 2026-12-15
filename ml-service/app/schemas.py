@@ -15,6 +15,17 @@ cutting by characters first bounds the tokenizer's work per request.
 """
 
 
+MAX_NLI_PAIRS = 32
+"""Most (premise, hypothesis) pairs in one `/nli` request; more is a 422."""
+
+MAX_NLI_TEXT_CHARS = 20_000
+"""Each premise and hypothesis is cut to its first 20 000 characters before tokenizing.
+
+This only bounds the tokenizer's work: the model reads at most 512 tokens per pair, a few
+thousand characters of text, so the token truncation that follows decides what the model sees.
+"""
+
+
 class EmbedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -44,3 +55,37 @@ class ReadyResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+class NliPair(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    premise: str = Field(description="The evidence, e.g. a cited quote with its context window.")
+    hypothesis: str = Field(description="The claim to check against the premise.")
+
+
+class NliRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pairs: list[NliPair] = Field(
+        min_length=1,
+        max_length=MAX_NLI_PAIRS,
+        description=(
+            f"1 to {MAX_NLI_PAIRS} pairs (more, or none, is a 422). Each pair is truncated to the "
+            "model's maximum length (512 tokens with its special tokens) by token: the premise "
+            "is truncated first, keeping at least half of the length; a hypothesis longer than "
+            "the rest is truncated too. Before that, each text is cut to its first "
+            f"{MAX_NLI_TEXT_CHARS} characters."
+        ),
+    )
+
+
+class NliResult(BaseModel):
+    p_entail: float = Field(description="Probability that the premise entails the hypothesis.")
+    p_contradict: float = Field(description="Probability that the premise contradicts it.")
+    p_neutral: float = Field(description="Probability of neither; the three sum to 1.")
+
+
+class NliResponse(BaseModel):
+    results: list[NliResult] = Field(description="One result per input pair, in input order.")
+    model: str = Field(description="NLI model id, e.g. cross-encoder/nli-deberta-v3-small.")
