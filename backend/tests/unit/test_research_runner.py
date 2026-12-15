@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from app.agents.summarize_agent import _check
 from app.llm.client import NodeError
+from app.observability.tracing import NOOP
 from app.schemas.research import ExtractedFinding
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
@@ -68,6 +69,7 @@ def _handler(failures: list[tuple[str, str]]) -> tuple[ResearchJobHandler, _Even
         sessions=lambda: _Session(run),
         events=events,
         limits=load_modes("../config/research_modes.yaml").get,
+        tracer=NOOP,
     )
     handler = ResearchJobHandler(deps, _Graph(), max_deliveries=3)
 
