@@ -8,6 +8,7 @@ key, bad request) is a configuration error and is raised at once — falling bac
 """
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -28,6 +29,8 @@ from app.llm.structured import (
 from app.llm.usage import LlmCallRecord, estimate_cost_usd, provider_of
 
 Messages = list[dict[str, str]]
+HOSTED_CONCURRENCY = 2
+LOCAL_CONCURRENCY = 1
 
 
 class NodeError(Exception):
@@ -109,6 +112,15 @@ class LlmClient:
         self.on_fallback = on_fallback
         self.recorder = recorder
         self.sleep = sleep
+        self._slots: dict[str, asyncio.Semaphore] = {}
+
+    def _slot(self, profile: ModelProfile) -> asyncio.Semaphore:
+        """Per-process concurrency cap per model: 2 for hosted (free-tier RPM), 1 for local CPU."""
+        if profile.name not in self._slots:
+            self._slots[profile.name] = asyncio.Semaphore(
+                LOCAL_CONCURRENCY if profile.local else HOSTED_CONCURRENCY
+            )
+        return self._slots[profile.name]
 
     async def complete[T: BaseModel](
         self, alias: str, messages: Messages, schema: type[T], *, ctx: CallContext
@@ -133,14 +145,15 @@ class LlmClient:
                     skipped.append((name, f"quota_wait_{decision.reason}"))
                     continue
                 await self.sleep(decision.wait_s)
-            result = await self._try_profile(
-                profile,
-                resolved.params,
-                resolved.timeout_for(profile),
-                messages,
-                schema,
-                _CallInfo(alias, ctx, fallback_used=index > 0),
-            )
+            async with self._slot(profile):
+                result = await self._try_profile(
+                    profile,
+                    resolved.params,
+                    resolved.timeout_for(profile),
+                    messages,
+                    schema,
+                    _CallInfo(alias, ctx, fallback_used=index > 0),
+                )
             if isinstance(result, str):
                 skipped.append((name, result))
                 continue
@@ -299,12 +312,36 @@ class LlmClient:
         }
 
 
+_DURATION = re.compile(
+    r"^(?:(?P<h>\d+(?:\.\d+)?)h)?(?:(?P<m>\d+(?:\.\d+)?)m(?!s))?"
+    r"(?:(?P<s>\d+(?:\.\d+)?)s)?(?:(?P<ms>\d+(?:\.\d+)?)ms)?$"
+)
+
+
+def parse_duration_s(value: str) -> float | None:
+    """Seconds from `retry-after` ("120") or Groq reset headers ("2m59.56s", "7.66s")."""
+    value = value.strip()
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    match = _DURATION.match(value)
+    if not match or not any(match.groupdict().values()):
+        return None
+    parts = {k: float(v) for k, v in match.groupdict().items() if v}
+    return (
+        parts.get("h", 0) * 3600
+        + parts.get("m", 0) * 60
+        + parts.get("s", 0)
+        + parts.get("ms", 0) / 1000
+    )
+
+
 def _retry_after(response: httpx.Response) -> float:
-    for header in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
-        value = response.headers.get(header)
-        if value:
-            try:
-                return float(value.rstrip("s"))
-            except ValueError:
-                continue
-    return 0.0
+    """The longest reset the provider reports, so a daily limit is not mistaken for a short one."""
+    resets = [
+        parse_duration_s(response.headers[h])
+        for h in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens")
+        if h in response.headers
+    ]
+    return max((r for r in resets if r is not None), default=0.0)

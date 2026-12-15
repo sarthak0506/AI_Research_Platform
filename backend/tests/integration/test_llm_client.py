@@ -204,3 +204,26 @@ async def test_every_attempt_is_recorded_with_cost(valkey: Valkey, unique: str) 
         ("ollama", "v1", "r1")
     }
     assert records[-1].est_cost_usd == 0  # local model
+
+
+async def test_concurrency_capped_per_model(valkey: Valkey, unique: str) -> None:
+    import asyncio
+
+    active = peak = 0
+
+    async def slow_gateway(request: httpx.Request) -> httpx.Response:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.1)
+        active -= 1
+        return ok(json.dumps(PLAN))
+
+    client = _client(valkey, unique, Gateway({}), [])
+    client.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(slow_gateway), base_url="http://gateway/v1"
+    )
+    await asyncio.gather(
+        *[client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX) for _ in range(5)]
+    )
+    assert peak == 2  # hosted profile: at most 2 calls in flight per process
