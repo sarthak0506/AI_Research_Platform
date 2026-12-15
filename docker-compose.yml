@@ -165,9 +165,13 @@ services:
     environment:
       VALKEY_HOST: valkey
       VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
     networks: [backend]
     depends_on:
       valkey: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     restart: "no"
 
 networks:

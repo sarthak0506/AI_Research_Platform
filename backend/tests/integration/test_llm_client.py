@@ -9,6 +9,7 @@ from app.llm.aliases import AliasConfig, LlmConfig, ModelProfile
 from app.llm.breaker import CircuitBreaker
 from app.llm.client import CallContext, GatewayRequestError, LlmClient, NodeError
 from app.llm.quota import QuotaManager
+from app.llm.usage import LlmCallRecord
 from app.schemas.plan import ResearchPlan
 from valkey.asyncio import Valkey
 
@@ -53,7 +54,11 @@ class Gateway:
 
 
 def _client(
-    valkey: Valkey, prefix: str, gateway: Gateway, fallbacks: list[tuple[str, str, str]]
+    valkey: Valkey,
+    prefix: str,
+    gateway: Gateway,
+    fallbacks: list[tuple[str, str, str]],
+    records: list[LlmCallRecord] | None = None,
 ) -> LlmClient:
     config = LlmConfig(
         version=3,
@@ -79,6 +84,10 @@ def _client(
     async def record(ctx: CallContext, primary: str, served: str) -> None:
         fallbacks.append((ctx.node, primary, served))
 
+    async def add_record(call: LlmCallRecord) -> None:
+        if records is not None:
+            records.append(call)
+
     http = httpx.AsyncClient(transport=httpx.MockTransport(gateway), base_url="http://gateway/v1")
     return LlmClient(
         config,
@@ -87,6 +96,7 @@ def _client(
         http,
         "sk-bf-test",
         on_fallback=record,
+        recorder=add_record,
     )
 
 
@@ -172,3 +182,25 @@ async def test_auth_error_is_raised_not_hidden_by_fallback(valkey: Valkey, uniqu
     with pytest.raises(GatewayRequestError, match="401"):
         await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
     assert len(gw.calls) == 1
+
+
+async def test_every_attempt_is_recorded_with_cost(valkey: Valkey, unique: str) -> None:
+    gw = Gateway(
+        {
+            "groq/large": [httpx.Response(503)],
+            "ollama/small": [ok("nope"), ok(json.dumps(PLAN), 1000, 200)],
+        }
+    )
+    records: list[LlmCallRecord] = []
+    client = _client(valkey, unique, gw, [], records)
+    ctx = CallContext(node="plan", run_id="r1", prompt_name="planner.plan", prompt_version="v1")
+    await client.complete("planner", MESSAGES, ResearchPlan, ctx=ctx)
+    assert [(r.model, r.status, r.http_status, r.attempt, r.fallback_used) for r in records] == [
+        ("groq/large", "http_503", 503, 1, False),
+        ("ollama/small", "invalid_output", 200, 1, True),
+        ("ollama/small", "ok", 200, 2, True),
+    ]
+    assert {(r.provider, r.prompt_version, r.run_id) for r in records[1:]} == {
+        ("ollama", "v1", "r1")
+    }
+    assert records[-1].est_cost_usd == 0  # local model

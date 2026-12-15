@@ -25,6 +25,7 @@ from app.llm.structured import (
     schema_name,
     strict_json_schema,
 )
+from app.llm.usage import LlmCallRecord, estimate_cost_usd, provider_of
 
 Messages = list[dict[str, str]]
 
@@ -55,6 +56,8 @@ class CallContext:
     node: str
     run_id: str | None = None
     trace_id: str | None = None
+    prompt_name: str | None = None
+    prompt_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -70,7 +73,15 @@ class LlmResult[T: BaseModel]:
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _CallInfo:
+    alias: str
+    ctx: CallContext
+    fallback_used: bool
+
+
 FallbackHook = Callable[[CallContext, str, str], Awaitable[None]]
+Recorder = Callable[[LlmCallRecord], Awaitable[None]]
 
 
 def estimate_tokens(messages: Messages) -> int:
@@ -89,12 +100,14 @@ class LlmClient:
         *,
         overrides: dict[str, AliasOverride] | None = None,
         on_fallback: FallbackHook | None = None,
+        recorder: Recorder | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.config, self.quota, self.breaker, self.http = config, quota, breaker, http
         self.api_key = api_key
         self.overrides = overrides or {}
         self.on_fallback = on_fallback
+        self.recorder = recorder
         self.sleep = sleep
 
     async def complete[T: BaseModel](
@@ -121,7 +134,12 @@ class LlmClient:
                     continue
                 await self.sleep(decision.wait_s)
             result = await self._try_profile(
-                profile, resolved.params, resolved.timeout_for(profile), messages, schema
+                profile,
+                resolved.params,
+                resolved.timeout_for(profile),
+                messages,
+                schema,
+                _CallInfo(alias, ctx, fallback_used=index > 0),
             )
             if isinstance(result, str):
                 skipped.append((name, result))
@@ -152,12 +170,14 @@ class LlmClient:
         timeout_s: float,
         messages: Messages,
         schema: type[T],
+        info: "_CallInfo",
     ) -> tuple[T, int, int, int, int] | str:
         """The parsed result, or a short reason string when this profile should be skipped."""
         convo = list(messages)
         in_total = out_total = 0
         started = time.monotonic()
         for attempt in (1, 2):  # the second attempt is the single repair call
+            call_started = time.monotonic()
             try:
                 response = await self.http.post(
                     "/chat/completions",
@@ -167,29 +187,45 @@ class LlmClient:
                 )
             except httpx.TimeoutException:
                 await self.breaker.record_failure(profile.name)
+                await self._record(profile, info, "timeout", attempt, call_started)
                 return "timeout"
             except httpx.TransportError:
                 await self.breaker.record_failure(profile.name)
+                await self._record(profile, info, "transport_error", attempt, call_started)
                 return "transport_error"
-            if response.status_code == 429:
+            status = response.status_code
+            if status == 429:
                 await self.breaker.record_rate_limited(profile.name, _retry_after(response))
+                await self._record(profile, info, "rate_limited", attempt, call_started, response)
                 return "rate_limited"
-            if response.status_code >= 500:
+            if status >= 400:
+                await self._record(profile, info, f"http_{status}", attempt, call_started, response)
+                if status < 500:
+                    raise GatewayRequestError(
+                        f"gateway returned {status} for {profile.name}: {response.text[:300]}"
+                    )
                 await self.breaker.record_failure(profile.name)
-                return f"http_{response.status_code}"
-            if response.status_code >= 400:
-                raise GatewayRequestError(
-                    f"gateway returned {response.status_code} for "
-                    f"{profile.name}: {response.text[:300]}"
-                )
+                return f"http_{status}"
             data = response.json()
             usage = data.get("usage") or {}
-            in_total += int(usage.get("prompt_tokens", 0))
-            out_total += int(usage.get("completion_tokens", 0))
+            in_tok = int(usage.get("prompt_tokens", 0))
+            out_tok = int(usage.get("completion_tokens", 0))
+            in_total += in_tok
+            out_total += out_tok
             content = data["choices"][0]["message"].get("content") or ""
             try:
                 output = parse_structured(schema, content)
             except StructuredOutputError as exc:
+                await self._record(
+                    profile,
+                    info,
+                    "invalid_output",
+                    attempt,
+                    call_started,
+                    response,
+                    in_tok,
+                    out_tok,
+                )
                 convo = [
                     *messages,
                     {"role": "assistant", "content": content},
@@ -201,9 +237,48 @@ class LlmClient:
                     },
                 ]
                 continue
+            await self._record(
+                profile, info, "ok", attempt, call_started, response, in_tok, out_tok
+            )
             latency_ms = int((time.monotonic() - started) * 1000)
             return output, in_total, out_total, latency_ms, attempt
         return "invalid_output"
+
+    async def _record(
+        self,
+        profile: ModelProfile,
+        info: "_CallInfo",
+        status: str,
+        attempt: int,
+        started: float,
+        response: httpx.Response | None = None,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+    ) -> None:
+        if self.recorder is None:
+            return
+        await self.recorder(
+            LlmCallRecord(
+                node=info.ctx.node,
+                alias=info.alias,
+                provider=provider_of(profile.id),
+                model=profile.id,
+                status=status,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                http_status=response.status_code if response is not None else None,
+                fallback_used=info.fallback_used,
+                attempt=attempt,
+                est_cost_usd=estimate_cost_usd(profile, input_tokens, output_tokens),
+                run_id=info.ctx.run_id,
+                prompt_name=info.ctx.prompt_name,
+                prompt_version=info.ctx.prompt_version,
+                gateway_request_id=(
+                    response.headers.get("x-request-id") if response is not None else None
+                ),
+            )
+        )
 
     @staticmethod
     def _body(
