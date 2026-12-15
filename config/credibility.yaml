@@ -1,0 +1,67 @@
+# Source credibility heuristic (spec: docs/plan/03 §5.1.1). A ranking aid, not a truth signal:
+# the UI shows it as "source quality". Scoring code: backend/app/research/credibility.py.
+version: 1
+weights:                      # must sum to 1
+  domain_tier: 0.35
+  source_type: 0.20
+  recency: 0.15
+  citation_signal: 0.15
+  page_quality: 0.15
+max_per_domain: 2             # MMR diversity cap per run (docs/plan/12 §8: "<= 2 per domain")
+# Matching: hosts are lower-cased, a leading "www." is dropped. "*.x.y" matches any subdomain of
+# x.y (not x.y itself); a plain "x.y" matches x.y and its subdomains. The most specific pattern
+# wins (most labels); on a tie the higher score wins. Unlisted domains score `default`.
+domain_tiers:
+  default: 0.4
+  tiers:
+    tier1:                    # government statistics/regulators, intergovernmental bodies, peer review
+      score: 1.0
+      domains:
+        - "*.gov.in"
+        - mospi.gov.in
+        - rbi.org.in
+        - "*.gov"
+        - "*.edu"
+        - "*.ac.in"
+        - ilo.org
+        - worldbank.org
+        - oecd.org
+        - imf.org
+        - who.int
+        - un.org
+        - nature.com
+        - science.org
+        - { domain: arxiv.org, preprint: true }
+    tier2:                    # major news and research publishers
+      score: 0.7
+      domains:
+        - reuters.com
+        - apnews.com
+        - bbc.com
+        - bbc.co.uk
+        - ft.com
+        - economist.com
+        - thehindu.com
+        - livemint.com
+        - business-standard.com
+        - springer.com
+        - sciencedirect.com
+        - wiley.com
+        - tandfonline.com
+        - ssrn.com
+        - nber.org
+    low:                      # content farms, Q&A and homework-help sites, re-upload hosts
+      score: 0.1
+      domains:
+        - quora.com
+        - answers.com
+        - ehow.com
+        - wikihow.com
+        - brainly.com
+        - brainly.in
+        - chegg.com
+        - coursehero.com
+        - studocu.com
+        - scribd.com
+        - pinterest.com
+        - blogspot.com
