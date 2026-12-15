@@ -22,6 +22,7 @@ from app.tools.search import (
     search_all,
 )
 from app.tools.search.arxiv import API_URL as ARXIV_URL
+from app.tools.search.arxiv import arxiv_query
 from app.tools.search.crossref import API_URL as CROSSREF_URL
 from app.tools.search.crossref import date_parts, strip_jats
 from app.tools.search.openalex import API_URL as OPENALEX_URL
@@ -270,6 +271,49 @@ async def test_searxng_skips_non_http_urls() -> None:
 
 
 @pytest.mark.asyncio
+async def test_searxng_engines_refusing_is_an_error_not_an_empty_result() -> None:
+    body = {"results": [], "unresponsive_engines": [["duckduckgo", "CAPTCHA"]]}
+    async with httpx.AsyncClient() as http:
+        with respx.mock(assert_all_called=True) as router:
+            router.get(f"{SEARXNG}/search").respond(200, json=body)
+            with pytest.raises(SearchError) as caught:
+                await SearxngSearch(SEARXNG, http).search("q", 5)
+    assert caught.value.reason == "engines_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_searxng_no_results_without_refusals_is_empty() -> None:
+    async with httpx.AsyncClient() as http:
+        with respx.mock(assert_all_called=True) as router:
+            router.get(f"{SEARXNG}/search").respond(200, json={"results": []})
+            assert await SearxngSearch(SEARXNG, http).search("q", 5) == []
+
+
+def test_arxiv_query_requires_every_term() -> None:
+    q = "What is the impact of generative AI on jobs in India 2020-2024?"
+    assert arxiv_query(q) == ("all:impact AND all:generative AND all:AI AND all:jobs AND all:India")
+    assert arxiv_query(q, 3) == "all:impact AND all:generative AND all:AI"
+    assert arxiv_query("2024") == "all:2024"
+
+
+@pytest.mark.asyncio
+async def test_arxiv_retries_with_fewer_terms_when_nothing_matches() -> None:
+    empty = ARXIV_FEED.split("<entry>")[0] + "</feed>"
+    async with httpx.AsyncClient() as http:
+        with respx.mock(assert_all_called=True) as router:
+            route = router.get(ARXIV_URL).mock(
+                side_effect=[httpx.Response(200, text=empty), httpx.Response(200, text=ARXIV_FEED)]
+            )
+            hits = await arxiv(http).search("sparse graph attention million nodes", 5)
+    queries = [c.request.url.params["search_query"] for c in route.calls]
+    assert queries == [
+        "all:sparse AND all:graph AND all:attention AND all:million AND all:nodes",
+        "all:sparse AND all:graph AND all:attention",
+    ]
+    assert len(hits) == 2
+
+
+@pytest.mark.asyncio
 async def test_arxiv_parses_atom() -> None:
     async with httpx.AsyncClient() as http:
         with respx.mock(assert_all_called=True) as router:
@@ -279,7 +323,7 @@ async def test_arxiv_parses_atom() -> None:
             hits = await arxiv(http).search("graph  attention", 5)
 
     params = route.calls.last.request.url.params
-    assert params["search_query"] == "all:graph attention"
+    assert params["search_query"] == "all:graph AND all:attention"
     assert (params["max_results"], params["sortBy"], params["start"]) == ("5", "relevance", "0")
     assert hits == [
         SearchHit(

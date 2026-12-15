@@ -19,3 +19,17 @@ search:
 
 valkey:
   url: false
+
+# Web engines (2026-12-15): this image enables only DuckDuckGo and Google CSE for general search,
+# and both start refusing automated queries (CAPTCHA / "too many requests") after a few runs. More
+# engines mean one refusal no longer empties web search. Each is a scraper of a public site and
+# may also refuse; SearXNG suspends a refusing engine for a while (suspended_times defaults).
+# Wikipedia and Wikidata load only when SEARXNG_CONTACT_URL is set (Wikimedia's bot policy).
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: mojeek
+    inactive: false
+    disabled: false

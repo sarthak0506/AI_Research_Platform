@@ -4,11 +4,13 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
 from langgraph.errors import GraphBubbleUp
 from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AgentExecution, LlmCall, ResearchRun
 from app.llm.usage import current_execution_id
@@ -135,6 +137,43 @@ async def _finish(
         )
         await session.commit()
     return duration_ms
+
+
+async def run_totals(session: AsyncSession, run_id: uuid.UUID) -> dict[str, Any]:
+    """The run's LLM usage, written to ``research_runs`` when the run ends (any end)."""
+    calls, tin, tout, cost, fallback = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(LlmCall.input_tokens), 0),
+                func.coalesce(func.sum(LlmCall.output_tokens), 0),
+                func.coalesce(func.sum(LlmCall.est_cost_usd), 0),
+                func.coalesce(func.bool_or(LlmCall.fallback_used), False),
+            ).where(LlmCall.run_id == run_id)
+        )
+    ).one()
+    return {
+        "llm_calls": int(calls),
+        "input_tokens": int(tin),
+        "output_tokens": int(tout),
+        "est_cost_usd": Decimal(cost),
+        "fallback_used": bool(fallback),
+    }
+
+
+async def close_run(
+    deps: GraphDeps,
+    run_id: str,
+    status: str,
+    warnings: list[dict[str, Any]] | None,
+    **values: Any,
+) -> None:
+    """End a run that did not reach ``persist`` (failed, cancelled): its totals and the warnings
+    gathered so far are kept, so a failed run still shows what it spent and why."""
+    async with deps.sessions() as session:
+        totals = await run_totals(session, uuid.UUID(run_id))
+    extra = {"warnings": warnings} if warnings is not None else {}
+    await set_run_status(deps, run_id, status, **totals, **extra, **values)
 
 
 async def set_run_status(deps: GraphDeps, run_id: str, status: str, **values: Any) -> None:

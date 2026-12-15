@@ -60,6 +60,7 @@ services:
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET}
       SEARXNG_BASE_URL: http://searxng:8080/
+      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-}
     volumes:
       - ./infrastructure/searxng/settings.yml:/etc/searxng/settings.yml:ro
       - searxng-cache:/var/cache/searxng

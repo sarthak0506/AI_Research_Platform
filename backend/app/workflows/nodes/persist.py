@@ -3,7 +3,6 @@ their checks, citation numbers, run totals and final status."""
 
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -31,6 +30,7 @@ from app.reports.sections import (
 )
 from app.research.confidence import confidence_label
 from app.workflows.deps import GraphDeps
+from app.workflows.instrument import run_totals
 from app.workflows.state import ResearchState, stable_id
 
 
@@ -232,17 +232,7 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
                 .where(RunSource.run_id == run_id, RunSource.source_id == uuid.UUID(source_id))
                 .values(citation_number=n)
             )
-        calls, tin, tout, cost, fallback = (
-            await session.execute(
-                select(
-                    func.count(),
-                    func.coalesce(func.sum(LlmCall.input_tokens), 0),
-                    func.coalesce(func.sum(LlmCall.output_tokens), 0),
-                    func.coalesce(func.sum(LlmCall.est_cost_usd), 0),
-                    func.coalesce(func.bool_or(LlmCall.fallback_used), False),
-                ).where(LlmCall.run_id == run_id)
-            )
-        ).one()
+        totals = await run_totals(session, run_id)
         status = "completed_with_warnings" if warnings else "completed"
         await session.execute(
             update(ResearchRun)
@@ -250,12 +240,8 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
             .values(
                 status=status,
                 finished_at=datetime.now(UTC),
-                llm_calls=int(calls),
-                input_tokens=int(tin),
-                output_tokens=int(tout),
-                est_cost_usd=Decimal(cost),
-                fallback_used=bool(fallback),
                 warnings=warnings,
+                **totals,
             )
         )
         await session.commit()

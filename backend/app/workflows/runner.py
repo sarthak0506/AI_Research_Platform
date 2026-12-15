@@ -15,7 +15,7 @@ from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
 from app.workflows.control import RunCancelled, clear_cancel
 from app.workflows.deps import GraphDeps
-from app.workflows.instrument import RunAborted, set_run_status
+from app.workflows.instrument import RunAborted, close_run, set_run_status
 from app.workflows.routing import recursion_limit
 
 log = structlog.get_logger(__name__)
@@ -96,13 +96,15 @@ class ResearchJobHandler:
             await self.graph.ainvoke(graph_input, config, durability="sync")
         except RunCancelled as exc:
             await clear_cancel(self.deps.events.client, job.run_id)
-            await set_run_status(
+            await close_run(
                 self.deps,
                 job.run_id,
                 "cancelled",
+                await self._warnings(job.run_id),
                 error_code="cancelled",
                 error_message=str(exc)[:300],
                 finished_at=datetime.now(UTC),
+                paused_at=datetime.now(UTC),
             )
             await self.deps.events.expire_after_end(job.run_id)
             return JobOutcome.CANCELLED
@@ -153,14 +155,23 @@ class ResearchJobHandler:
         )
         return JobOutcome.AWAITING_INPUT
 
+    async def _warnings(self, run_id: str) -> list[dict[str, Any]] | None:
+        """Warnings gathered in the graph state so far (the checkpoint keeps them)."""
+        snapshot = await self.graph.aget_state({"configurable": {"thread_id": run_id}})
+        warnings = snapshot.values.get("warnings") if snapshot.values else None
+        return list(warnings) if warnings is not None else None
+
     async def _fail(self, job: Job, code: str, message: str) -> None:
         log.warning("run_failed", run_id=job.run_id, code=code)
-        await set_run_status(
+        now = datetime.now(UTC)
+        await close_run(
             self.deps,
             job.run_id,
             "failed",
+            await self._warnings(job.run_id),
             error_code=code,
             error_message=message[:1000],
-            finished_at=datetime.now(UTC),
+            finished_at=now,
+            paused_at=now,
         )
         await self.deps.events.expire_after_end(job.run_id)

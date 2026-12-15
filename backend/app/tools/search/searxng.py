@@ -54,6 +54,11 @@ def parse_results(body: bytes, limit: int) -> list[SearchHit]:
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, list):
         raise SearchError(SearxngSearch.name, "unexpected_payload", transient=False)
+    unresponsive = payload.get("unresponsive_engines") or []
+    if not results and unresponsive:
+        # every engine that could answer refused (CAPTCHA, 429, suspended): report it instead of
+        # looking like a query with no results
+        raise SearchError(SearxngSearch.name, "engines_unavailable", transient=False)
     hits: list[SearchHit] = []
     for item in results:
         if not isinstance(item, dict) or not is_http_url(item.get("url")):

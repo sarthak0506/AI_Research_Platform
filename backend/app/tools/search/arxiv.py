@@ -15,6 +15,7 @@ DOCTYPE is rejected outright (the arXiv feed never has one). Bodies over ~2 MB a
 """
 
 import asyncio
+import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
@@ -58,8 +59,15 @@ class ArxivSearch:
     async def search(self, query: str, limit: int) -> list[SearchHit]:
         if limit <= 0:
             return []
+        hits = await self._query(arxiv_query(query, MAX_TERMS), limit)
+        if not hits and len(query_terms(query)) > FEWER_TERMS:
+            # five required terms can be too narrow: one more try with the first three
+            hits = await self._query(arxiv_query(query, FEWER_TERMS), limit)
+        return hits
+
+    async def _query(self, search_query: str, limit: int) -> list[SearchHit]:
         params: dict[str, str | int] = {
-            "search_query": f"all:{' '.join(query.split())}",
+            "search_query": search_query,
             "start": 0,
             "max_results": min(limit, MAX_RESULTS),
             "sortBy": "relevance",
@@ -75,6 +83,29 @@ class ArxivSearch:
                 max_bytes=MAX_RESPONSE_BYTES,
             )
         return parse_feed(body)[:limit]
+
+
+_STOPWORD_TEXT = (
+    "a an and are as at be by for from how in into is it of on or than that the their this to "
+    "vs was what when where which who why with"
+)
+_STOPWORDS = frozenset(_STOPWORD_TEXT.split())
+MAX_TERMS = 5
+FEWER_TERMS = 3
+
+
+def query_terms(query: str) -> list[str]:
+    return [t for t in re.findall(r"[A-Za-z][A-Za-z0-9-]*", query) if t.lower() not in _STOPWORDS]
+
+
+def arxiv_query(query: str, max_terms: int = MAX_TERMS) -> str:
+    """``all:a AND all:b ...``: arXiv treats bare space-separated words loosely, which returned
+    unrelated papers live (2026-12-15). Years and stop words are dropped: abstracts rarely
+    contain the year a question names."""
+    terms = query_terms(query)[:max_terms]
+    if not terms:
+        return f"all:{' '.join(query.split())}"
+    return " AND ".join(f"all:{t}" for t in terms)
 
 
 def parse_feed(body: bytes) -> list[SearchHit]:
