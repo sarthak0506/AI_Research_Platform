@@ -74,6 +74,9 @@ async def run() -> None:
                 searxng_url=settings.SEARXNG_URL,
                 openalex_api_key=settings.OPENALEX_API_KEY.get_secret_value() or None,
                 mailto=settings.CROSSREF_MAILTO or None,
+                semantic_scholar_api_key=(
+                    settings.SEMANTIC_SCHOLAR_API_KEY.get_secret_value() or None
+                ),
             ),
             fetcher=SafeFetcher(fetch_config(settings), cache=valkey),
             ml=MlServiceClient(settings.ML_SERVICE_URL, ml_http),

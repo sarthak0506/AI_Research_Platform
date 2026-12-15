@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     SEARCH_PROVIDER: str = "searxng"
     ACADEMIC_SOURCES: str = "arxiv,openalex"
     OPENALEX_API_KEY: SecretStr = SecretStr("")
+    SEMANTIC_SCHOLAR_API_KEY: SecretStr = SecretStr("")
     CROSSREF_MAILTO: str = ""
     FETCH_USER_AGENT: str = "ResearchOS/0.1 (research bot)"
     FETCH_MAX_BYTES: int = Field(default=5_242_880, gt=0)
