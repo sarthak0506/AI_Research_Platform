@@ -1,0 +1,21 @@
+# Gitleaks settings for the history scan in .github/workflows/security.yml.
+# The default rules, minus false positives reviewed on 2026-12-16. Allowlist values, not folders,
+# so a real key pasted into a test would still be found.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test-only values: they are named as such and authenticate nothing"
+regexes = [
+  '''^(integration|unit)-test-''',
+  '''-test-key-''',
+  '''^integration-service-token-''',
+]
+
+[[allowlists]]
+description = "detect-secrets' baseline: SHA-1 hashes of reviewed findings, not secrets"
+paths = ['''^\.secrets\.baseline$''']
+
+[[allowlists]]
+description = "A prose line in an earlier revision of the phase plan (no key in it)"
+commits = ["fb5a42900d12458f51f91d808a4744d27daf59dd"]  # pragma: allowlist secret (a commit id)

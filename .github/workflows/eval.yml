@@ -1,0 +1,68 @@
+name: Golden-topic regression
+
+# Spec §21: manual only. Runs real Quick research runs against Groq and scores them, so it spends
+# free-tier quota. It needs a repository secret LLM_API_KEY (Groq) and fails at once without it.
+# CI (ci.yml) never receives this key.
+on:
+  workflow_dispatch:
+    inputs:
+      topics:
+        description: "Comma-separated golden-topic ids (empty: all; each Quick run uses ~40 k tokens)"
+        required: false
+        default: "india-genai-employment"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Check the inputs
+        env:
+          TOPICS: ${{ inputs.topics }}
+        run: |
+          if ! printf '%s' "$TOPICS" | grep -Eq '^[a-z0-9,-]*$'; then
+            echo "::error::topics: lowercase ids separated by commas only"; exit 1
+          fi
+      - name: Local secrets, with the Groq key from the repository secret
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          if [ -z "$LLM_API_KEY" ]; then echo "::error::Add a repository secret LLM_API_KEY first"; exit 1; fi
+          make secrets
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          env = Path(".env")
+          text = re.sub(r"(?m)^LLM_API_KEY=.*$", lambda _: "LLM_API_KEY=" + os.environ["LLM_API_KEY"], env.read_text())
+          env.write_text(text)
+          PY
+      - name: Start the core stack
+        run: docker compose up -d --wait
+      - name: Regression (Quick mode)
+        env:
+          TOPICS: ${{ inputs.topics }}
+        run: make eval-regression TOPICS="$TOPICS"
+      - name: Results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: regression-results
+          path: backend/evals/results/
+          retention-days: 30
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

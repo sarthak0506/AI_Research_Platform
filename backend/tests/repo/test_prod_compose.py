@@ -80,8 +80,8 @@ def test_api_runs_prod_like_without_docs_or_sign_up(repo_root: Path) -> None:
 
 def test_prod_like_is_its_own_project(repo_root: Path) -> None:
     makefile = (repo_root / "Makefile").read_text()
-    line = next(x for x in makefile.splitlines() if "docker-compose.prod.yml" in x)
-    assert "-p researchos-prod" in line
+    line = next(x for x in makefile.splitlines() if "-p researchos-prod" in x)
+    assert "-f docker-compose.prod.yml" in line
     volume = _load(repo_root / "docker-compose.prod.yml")["volumes"]["hf-cache"]
     assert volume["external"] is True  # `down -v` there never deletes the dev model cache
 

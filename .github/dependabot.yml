@@ -1,7 +1,27 @@
 version: 2
+# Weekly update proposals (spec §21). Each pull request runs CI, so a bump is merged only green.
 updates:
   - package-ecosystem: uv
     directory: /backend
+    schedule:
+      interval: weekly
+  - package-ecosystem: uv
+    directory: /ml-service
+    schedule:
+      interval: weekly
+  - package-ecosystem: uv
+    directory: /security-evaluation
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      frontend-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directories: [/backend, /ml-service, /frontend, /security-evaluation]
     schedule:
       interval: weekly
   - package-ecosystem: docker-compose
