@@ -7,12 +7,12 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from valkey.asyncio import Valkey
 
-from app.api.v1 import auth, health, users
+from app.api.v1 import auth, health, reports, research, users
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
 from app.core.settings import Settings, get_settings
+from app.core.valkey import make_valkey
 from app.db.session import make_engine, make_session_factory
 
 
@@ -25,13 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings)
         app.state.session_factory = make_session_factory(engine)
-        app.state.valkey = Valkey(
-            host=settings.VALKEY_HOST,
-            port=settings.VALKEY_PORT,
-            db=settings.VALKEY_DB_APP,
-            password=settings.VALKEY_PASSWORD.get_secret_value(),
-            decode_responses=True,
-        )
+        app.state.valkey = make_valkey(settings)
         yield
         await app.state.valkey.aclose()
         await engine.dispose()
@@ -74,4 +68,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router, prefix=api_prefix)
     app.include_router(users.router, prefix=api_prefix)
+    app.include_router(research.router, prefix=api_prefix)
+    app.include_router(reports.router, prefix=api_prefix)
     return app

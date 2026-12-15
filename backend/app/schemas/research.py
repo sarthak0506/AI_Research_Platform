@@ -1,0 +1,95 @@
+"""LLM-facing schemas for extraction and writing (spec §5.2, §5.3).
+
+The model never sees database UUIDs: chunks are offered as ``C1..Cn`` and findings as ``F1..Fn``;
+code maps the references back, so a hallucinated reference is detectable instead of plausible.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.llm.structured import register_schema
+
+FindingKind = Literal["fact", "statistic", "forecast", "opinion", "definition"]
+SectionKey = Literal[
+    "executive_summary",
+    "introduction",
+    "research_objectives",
+    "methodology",
+    "key_findings",
+    "detailed_analysis",
+    "advantages_limitations",
+    "challenges",
+    "future_opportunities",
+    "conflicting_evidence",
+    "limitations_unresolved",
+    "conclusion",
+    "references",
+]
+
+
+class NumberMention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(max_length=32, description="The number exactly as written in the quote")
+    unit: str | None = Field(max_length=32)
+    year: int | None
+
+
+class ExtractedFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chunk_ref: str = Field(pattern=r"^C\d{1,3}$")
+    statement: str = Field(min_length=10, max_length=400)
+    kind: FindingKind
+    quote: str = Field(min_length=10, max_length=300)
+    numbers: list[NumberMention] = Field(max_length=6)
+    entities: list[str] = Field(max_length=8)
+    time_context: str | None = Field(max_length=64)
+
+
+@register_schema("extractor.findings")
+class ExtractedFindings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    findings: list[ExtractedFinding] = Field(max_length=16)
+
+
+class DraftClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=3, max_length=700)
+    kind: Literal["factual", "connective"]
+    finding_refs: list[str] = Field(max_length=6)
+
+
+class DraftParagraph(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claims: list[DraftClaim] = Field(min_length=1, max_length=12)
+
+
+class DraftTable(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    caption: str = Field(max_length=200)
+    columns: list[str] = Field(min_length=2, max_length=6)
+    rows: list[list[str]] = Field(min_length=1, max_length=12)
+    finding_refs: list[str] = Field(min_length=1, max_length=12)
+
+
+class DraftSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: SectionKey
+    heading: str = Field(max_length=120)
+    paragraphs: list[DraftParagraph] = Field(max_length=8)
+    tables: list[DraftTable] = Field(max_length=2)
+
+
+@register_schema("writer.sections")
+class WriterSections(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(max_length=200)
+    sections: list[DraftSection] = Field(min_length=1, max_length=4)

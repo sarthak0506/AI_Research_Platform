@@ -103,7 +103,7 @@ services:
     build: { context: ., dockerfile: backend/Dockerfile, target: runtime }
     image: researchos-api:dev
     profiles: ["core", "full"]
-    command: ["sh", "-c", "alembic upgrade head && python -m app.seed_admin"]
+    command: ["sh", "-c", "alembic upgrade head && python -m app.workflows.checkpoint_setup && python -m app.seed_admin"]
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB}
@@ -169,6 +169,11 @@ services:
       QUOTA_FALLBACK_2_TPM: ${QUOTA_FALLBACK_2_TPM}
       SEARXNG_URL: ${SEARXNG_URL}
       TZ: ${TZ}
+      RESEARCH_MODES_PATH: /app/config/research_modes.yaml
+      PIPELINE_VERSION: ${PIPELINE_VERSION}
+      RATE_LIMIT_RESEARCH_PER_HOUR: ${RATE_LIMIT_RESEARCH_PER_HOUR}
+      USER_DAILY_RESEARCH_QUOTA: ${USER_DAILY_RESEARCH_QUOTA}
+      USER_DAILY_TOKEN_QUOTA: ${USER_DAILY_TOKEN_QUOTA}
     ports:
       - "127.0.0.1:${API_PORT}:8000"
     networks: [backend, edge]
@@ -183,6 +188,123 @@ services:
       retries: 10
       start_period: 15s
 
+  models-init:
+    build: { context: ./ml-service }
+    image: researchos-ml:dev
+    profiles: ["core", "full"]
+    command: ["python", "-m", "app.download"]
+    environment:
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      MODEL_CACHE_DIR: /models
+      TZ: ${TZ}
+    volumes:
+      - hf-cache:/models
+    networks: [egress]   # the only ML container with internet: downloads models once
+    cap_drop: [ALL]
+    restart: "no"
+
+  ml-service:
+    <<: *restart
+    build: { context: ./ml-service }
+    image: researchos-ml:dev
+    profiles: ["core", "full"]
+    environment:
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      MODEL_CACHE_DIR: /models
+      MODELS_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      OMP_NUM_THREADS: ${ML_NUM_THREADS:-2}
+      TZ: ${TZ}
+    volumes:
+      - hf-cache:/models:ro
+    networks: [backend]   # internal only: serves the worker, no internet
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    depends_on:
+      models-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker:
+    build: { context: ., dockerfile: backend/Dockerfile, target: runtime }
+    image: researchos-api:dev
+    profiles: ["core", "full"]
+    command: ["python", "-m", "app.workers.main"]
+    environment:
+      APP_ENV: ${APP_ENV}
+      APP_NAME: ${APP_NAME}
+      LOG_LEVEL: ${LOG_LEVEL}
+      LOG_FORMAT: ${LOG_FORMAT}
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      DB_POOL_SIZE: ${DB_POOL_SIZE}
+      DB_POOL_MAX_OVERFLOW: ${DB_POOL_MAX_OVERFLOW}
+      VALKEY_HOST: valkey
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      VALKEY_DB_APP: ${VALKEY_DB_APP}
+      GATEWAY_BASE_URL: ${GATEWAY_BASE_URL}
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY}
+      LLM_CONFIG_PATH: ${LLM_CONFIG_PATH}
+      LLM_MODEL_LARGE: ${LLM_MODEL_LARGE}
+      LLM_MODEL_SMALL: ${LLM_MODEL_SMALL}
+      LLM_MODEL_MODERATION: ${LLM_MODEL_MODERATION}
+      LLM_MODEL_FALLBACK_1: ${LLM_MODEL_FALLBACK_1}
+      LLM_MODEL_FALLBACK_2: ${LLM_MODEL_FALLBACK_2}
+      QUOTA_LARGE_RPM: ${QUOTA_LARGE_RPM}
+      QUOTA_LARGE_RPD: ${QUOTA_LARGE_RPD}
+      QUOTA_LARGE_TPM: ${QUOTA_LARGE_TPM}
+      QUOTA_LARGE_TPD: ${QUOTA_LARGE_TPD}
+      QUOTA_SMALL_RPM: ${QUOTA_SMALL_RPM}
+      QUOTA_SMALL_RPD: ${QUOTA_SMALL_RPD}
+      QUOTA_SMALL_TPM: ${QUOTA_SMALL_TPM}
+      QUOTA_SMALL_TPD: ${QUOTA_SMALL_TPD}
+      QUOTA_MODERATION_RPD: ${QUOTA_MODERATION_RPD}
+      QUOTA_MODERATION_TPM: ${QUOTA_MODERATION_TPM}
+      QUOTA_FALLBACK_1_RPM: ${QUOTA_FALLBACK_1_RPM}
+      QUOTA_FALLBACK_1_RPD: ${QUOTA_FALLBACK_1_RPD}
+      QUOTA_FALLBACK_1_TPD: ${QUOTA_FALLBACK_1_TPD}
+      QUOTA_FALLBACK_2_RPM: ${QUOTA_FALLBACK_2_RPM}
+      QUOTA_FALLBACK_2_RPD: ${QUOTA_FALLBACK_2_RPD}
+      QUOTA_FALLBACK_2_TPM: ${QUOTA_FALLBACK_2_TPM}
+      SEARXNG_URL: ${SEARXNG_URL}
+      TZ: ${TZ}
+      RESEARCH_MODES_PATH: /app/config/research_modes.yaml
+      PIPELINE_VERSION: ${PIPELINE_VERSION}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER}
+      ACADEMIC_SOURCES: ${ACADEMIC_SOURCES}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      FETCH_USER_AGENT: ${FETCH_USER_AGENT}
+      FETCH_MAX_BYTES: ${FETCH_MAX_BYTES}
+      FETCH_CONNECT_TIMEOUT_S: ${FETCH_CONNECT_TIMEOUT_S}
+      FETCH_READ_TIMEOUT_S: ${FETCH_READ_TIMEOUT_S}
+      FETCH_MAX_REDIRECTS: ${FETCH_MAX_REDIRECTS}
+      FETCH_RESPECT_ROBOTS: ${FETCH_RESPECT_ROBOTS}
+      FETCH_PER_DOMAIN_DELAY_S: ${FETCH_PER_DOMAIN_DELAY_S}
+      FETCH_CACHE_TTL_HOURS: ${FETCH_CACHE_TTL_HOURS}
+      ML_SERVICE_URL: ${ML_SERVICE_URL}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+    # backend: datastores, gateway, ml-service; egress: fetching public web pages (spec §20.2)
+    networks: [backend, egress]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      gateway: { condition: service_healthy }
+      ml-service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys; sys.exit(0 if os.path.exists('/tmp/worker-ready') else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    stop_grace_period: 30s
+
   tests:
     build: { context: ., dockerfile: backend/Dockerfile, target: test }
     image: researchos-api-test:dev
@@ -193,6 +315,28 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      # llm.yaml is resolved by the research service tests (model_config_hash)
+      LLM_MODEL_LARGE: ${LLM_MODEL_LARGE}
+      LLM_MODEL_SMALL: ${LLM_MODEL_SMALL}
+      LLM_MODEL_MODERATION: ${LLM_MODEL_MODERATION}
+      LLM_MODEL_FALLBACK_1: ${LLM_MODEL_FALLBACK_1}
+      LLM_MODEL_FALLBACK_2: ${LLM_MODEL_FALLBACK_2}
+      QUOTA_LARGE_RPM: ${QUOTA_LARGE_RPM}
+      QUOTA_LARGE_RPD: ${QUOTA_LARGE_RPD}
+      QUOTA_LARGE_TPM: ${QUOTA_LARGE_TPM}
+      QUOTA_LARGE_TPD: ${QUOTA_LARGE_TPD}
+      QUOTA_SMALL_RPM: ${QUOTA_SMALL_RPM}
+      QUOTA_SMALL_RPD: ${QUOTA_SMALL_RPD}
+      QUOTA_SMALL_TPM: ${QUOTA_SMALL_TPM}
+      QUOTA_SMALL_TPD: ${QUOTA_SMALL_TPD}
+      QUOTA_MODERATION_RPD: ${QUOTA_MODERATION_RPD}
+      QUOTA_MODERATION_TPM: ${QUOTA_MODERATION_TPM}
+      QUOTA_FALLBACK_1_RPM: ${QUOTA_FALLBACK_1_RPM}
+      QUOTA_FALLBACK_1_RPD: ${QUOTA_FALLBACK_1_RPD}
+      QUOTA_FALLBACK_1_TPD: ${QUOTA_FALLBACK_1_TPD}
+      QUOTA_FALLBACK_2_RPM: ${QUOTA_FALLBACK_2_RPM}
+      QUOTA_FALLBACK_2_RPD: ${QUOTA_FALLBACK_2_RPD}
+      QUOTA_FALLBACK_2_TPM: ${QUOTA_FALLBACK_2_TPM}
     networks: [backend]
     depends_on:
       valkey: { condition: service_healthy }
@@ -210,3 +354,4 @@ volumes:
   valkey-data: {}
   searxng-cache: {}
   gateway-data: {}
+  hf-cache: {}

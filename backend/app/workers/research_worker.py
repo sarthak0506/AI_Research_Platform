@@ -15,10 +15,13 @@ from enum import StrEnum
 from typing import Protocol
 
 import structlog
+from valkey.exceptions import ConnectionError as ValkeyConnectionError
+from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
 from app.workers.queue import Job, JobQueue
 
 log = structlog.get_logger(__name__)
+RECONNECT_DELAY_S = 1.0
 
 
 class JobOutcome(StrEnum):
@@ -81,7 +84,12 @@ class Worker:
     async def run_forever(self, stop: asyncio.Event, block_ms: int = 5_000) -> None:
         await self.queue.ensure_group()
         while not stop.is_set():
-            await self.run_once(block_ms)
+            try:
+                await self.run_once(block_ms)
+            except (ValkeyConnectionError, ValkeyTimeoutError) as exc:
+                # a Valkey restart or network blip must not kill the worker; jobs stay pending
+                log.warning("worker_valkey_unavailable", error=type(exc).__name__)
+                await asyncio.sleep(RECONNECT_DELAY_S)
 
     async def _heartbeat(self, job: Job) -> None:
         while True:

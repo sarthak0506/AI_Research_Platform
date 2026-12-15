@@ -55,6 +55,34 @@ class Settings(BaseSettings):
     LLM_CONFIG_PATH: str = "/app/config/llm.yaml"
     SEARXNG_URL: str = "http://searxng:8080"
 
+    # Research pipeline (Phase 3)
+    PIPELINE_VERSION: str = "1"
+    RESEARCH_MODES_PATH: str = "/app/config/research_modes.yaml"
+    RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)
+    USER_DAILY_RESEARCH_QUOTA: int = Field(default=10, gt=0)
+    USER_DAILY_TOKEN_QUOTA: int = Field(default=300_000, gt=0)
+    SEARCH_PROVIDER: str = "searxng"
+    ACADEMIC_SOURCES: str = "arxiv,openalex"
+    OPENALEX_API_KEY: SecretStr = SecretStr("")
+    CROSSREF_MAILTO: str = ""
+    FETCH_USER_AGENT: str = "ResearchOS/0.1 (research bot)"
+    FETCH_MAX_BYTES: int = Field(default=5_242_880, gt=0)
+    FETCH_CONNECT_TIMEOUT_S: float = 5.0
+    FETCH_READ_TIMEOUT_S: float = 15.0
+    FETCH_MAX_REDIRECTS: int = Field(default=3, ge=0)
+    FETCH_RESPECT_ROBOTS: bool = True
+    FETCH_PER_DOMAIN_DELAY_S: float = 1.0
+    FETCH_CACHE_TTL_HOURS: int = Field(default=6, ge=0)
+    ML_SERVICE_URL: str = "http://ml-service:8100"
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    EMBEDDING_DIM: int = 384
+
+    @property
+    def search_providers(self) -> list[str]:
+        """Web provider first, then the academic sources this build implements."""
+        names = [self.SEARCH_PROVIDER, *self.ACADEMIC_SOURCES.split(",")]
+        return [n.strip() for n in dict.fromkeys(names) if n.strip()]
+
     def require(self, *names: str) -> None:
         """Fail fast at startup when a required secret is empty."""
         missing = [n for n in names if not getattr(self, n).get_secret_value()]

@@ -1,0 +1,123 @@
+"""summarize (spec §5.2): one extractor call per sub-question; only quote-validated findings."""
+
+import asyncio
+import uuid
+from collections import Counter
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from app.agents.search_agent import load_sub_questions
+from app.db.models import Finding, Source, SourceChunk
+from app.llm.client import CallContext, NodeError
+from app.reports.renderer import strip_urls
+from app.research.quotes import QUOTE_MIN_SCORE, normalize, numbers_in_quote, quote_match_score
+from app.schemas.research import ExtractedFinding, ExtractedFindings
+from app.workflows.deps import GraphDeps
+from app.workflows.state import ResearchState, stable_id
+
+MAX_FINDINGS_PER_CALL = 8
+
+
+def _check(finding: ExtractedFinding, chunk_text: str) -> tuple[float, str | None]:
+    score = quote_match_score(finding.quote, chunk_text)
+    if score < QUOTE_MIN_SCORE:
+        return score, "quote_mismatch"
+    if finding.kind == "statistic" and not (
+        finding.numbers and numbers_in_quote([n.value for n in finding.numbers], finding.quote)
+    ):
+        return score, "number_not_in_quote"
+    return score, None
+
+
+async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
+    run_id = uuid.UUID(state["run_id"])
+    chunk_ids_by_sq = state.get("chunk_ids_by_sq", {})
+    kept: list[str] = []
+    dropped: Counter[str] = Counter()
+    warnings: list[dict[str, Any]] = []
+    for sq in await load_sub_questions(deps, state["run_id"]):
+        ids = [uuid.UUID(c) for c in chunk_ids_by_sq.get(str(sq.id), [])]
+        if not ids:
+            continue
+        async with deps.sessions() as session:
+            rows = (
+                await session.execute(
+                    select(SourceChunk.id, SourceChunk.text, SourceChunk.source_id, Source.domain)
+                    .join(Source, Source.id == SourceChunk.source_id)
+                    .where(SourceChunk.id.in_(ids))
+                )
+            ).all()
+        by_id = {r.id: r for r in rows}
+        ordered = [by_id[i] for i in ids if i in by_id]
+        refs = {f"C{i + 1}": row for i, row in enumerate(ordered)}
+        prompt = deps.prompts.render(
+            "extractor.findings",
+            {
+                "sub_question": sq.question,
+                "max_findings": MAX_FINDINGS_PER_CALL,
+                "chunks": [
+                    {"ref": ref, "source": row.domain, "text": row.text}
+                    for ref, row in refs.items()
+                ],
+            },
+        )
+        ctx = CallContext(
+            node="summarize",
+            run_id=state["run_id"],
+            prompt_name=prompt.name,
+            prompt_version=prompt.version,
+        )
+        try:
+            result = await deps.llm.complete(
+                "extractor", prompt.messages, ExtractedFindings, ctx=ctx
+            )
+        except NodeError as exc:
+            warnings.append(
+                {
+                    "code": "extraction_failed",
+                    "sub_question": sq.sq_key,
+                    "reason": exc.attempts[-1][1] if exc.attempts else "unknown",
+                }
+            )
+            continue
+        values = []
+        for finding in result.output.findings:
+            row = refs.get(finding.chunk_ref)
+            if row is None:
+                dropped["unknown_chunk"] += 1
+                continue
+            score, problem = await asyncio.to_thread(_check, finding, row.text)
+            if problem:
+                dropped[problem] += 1
+                continue
+            statement, urls = strip_urls(finding.statement)
+            if urls:
+                dropped["urls_stripped"] += urls  # counted, finding kept without the URL
+            finding_id = stable_id(run_id, row.id, normalize(finding.quote))
+            values.append(
+                {
+                    "id": finding_id,
+                    "run_id": run_id,
+                    "sub_question_id": sq.id,
+                    "source_id": row.source_id,
+                    "chunk_id": row.id,
+                    "statement": statement,
+                    "kind": finding.kind,
+                    "quote": finding.quote,
+                    "quote_match_score": score,
+                    "numbers": [n.model_dump() for n in finding.numbers],
+                    "entities": finding.entities,
+                }
+            )
+            kept.append(str(finding_id))
+        if values:
+            async with deps.sessions() as session:
+                await session.execute(insert(Finding).values(values).on_conflict_do_nothing())
+                await session.commit()
+    return {
+        "finding_ids": kept,
+        "warnings": warnings,
+        "_details": {"findings": len(kept), "dropped": dict(dropped)},
+    }

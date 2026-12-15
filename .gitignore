@@ -28,3 +28,7 @@ docker-compose.override.yml
 
 # Local CI rehearsal clone
 .ci-rehearsal/
+
+# Claude Code local state (agent worktrees, local settings)
+.claude/worktrees/
+.claude/settings.local.json

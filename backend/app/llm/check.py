@@ -15,9 +15,9 @@ import asyncio
 import json
 
 import httpx
-from valkey.asyncio import Valkey
 
 from app.core.settings import get_settings
+from app.core.valkey import make_valkey
 from app.db.session import make_engine, make_session_factory
 from app.llm.aliases import AliasOverride
 from app.llm.client import CallContext, GatewayRequestError, NodeError
@@ -32,13 +32,7 @@ DEFAULT_TOPIC = "How has electric two-wheeler adoption in India changed since 20
 async def run(topic: str, via: str | None = None) -> int:
     settings = get_settings()
     settings.require("GATEWAY_API_KEY", "VALKEY_PASSWORD", "POSTGRES_APP_PASSWORD")
-    valkey = Valkey(
-        host=settings.VALKEY_HOST,
-        port=settings.VALKEY_PORT,
-        db=settings.VALKEY_DB_APP,
-        password=settings.VALKEY_PASSWORD.get_secret_value(),
-        decode_responses=True,
-    )
+    valkey = make_valkey(settings)
     engine = make_engine(settings)
     registry = PromptRegistry()
     prompt = registry.render(

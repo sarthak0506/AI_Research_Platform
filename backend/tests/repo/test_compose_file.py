@@ -85,3 +85,17 @@ def test_services_are_in_core_profile(repo_root: Path) -> None:
     services = _services(repo_root).items()
     missing = [n for n, s in services if not {"core", "test"} & set(s.get("profiles", []))]
     assert missing == []
+
+
+def test_egress_members_match_spec(repo_root: Path) -> None:
+    """Only these services may reach the internet (spec §20.2)."""
+    members = {n for n, s in _services(repo_root).items() if "egress" in s.get("networks", [])}
+    assert members == {"worker", "gateway", "searxng", "models-init"}
+
+
+def test_ml_service_is_offline_and_internal(repo_root: Path) -> None:
+    ml = _services(repo_root)["ml-service"]
+    assert ml["networks"] == ["backend"]
+    assert ml["environment"]["MODELS_OFFLINE"] == "1"
+    assert ml["environment"]["HF_HUB_OFFLINE"] == "1"
+    assert "hf-cache:/models:ro" in ml["volumes"]

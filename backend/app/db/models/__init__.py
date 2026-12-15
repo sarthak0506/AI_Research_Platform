@@ -1,5 +1,31 @@
 from app.db.models.base import Base
 from app.db.models.llm import LlmCall
+from app.db.models.research import (
+    AgentExecution,
+    Claim,
+    Finding,
+    Report,
+    ResearchRun,
+    RunSource,
+    Source,
+    SourceChunk,
+    SubQuestion,
+)
 from app.db.models.user import ROLES, RefreshToken, User
 
-__all__ = ["ROLES", "Base", "LlmCall", "RefreshToken", "User"]
+__all__ = [
+    "ROLES",
+    "AgentExecution",
+    "Base",
+    "Claim",
+    "Finding",
+    "LlmCall",
+    "RefreshToken",
+    "Report",
+    "ResearchRun",
+    "RunSource",
+    "Source",
+    "SourceChunk",
+    "SubQuestion",
+    "User",
+]

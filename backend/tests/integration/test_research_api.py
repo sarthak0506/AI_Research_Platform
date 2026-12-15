@@ -1,0 +1,190 @@
+"""Research API in-process against real Postgres and Valkey. Jobs go to a private stream that no
+worker reads, so these tests never start a real (LLM-spending) run."""
+
+import uuid
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import pytest
+import pytest_asyncio
+from app.core.security import create_access_token
+from app.core.settings import Settings
+from app.db.models import Report, ResearchRun, User
+from app.db.session import make_engine, make_session_factory
+from app.main import create_app
+from app.workflows.state import stable_id
+from pydantic import SecretStr
+from sqlalchemy import delete, select
+from valkey.asyncio import Valkey
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+SECRET = "integration-test-jwt-secret-0123456789abcdef"  # pragma: allowlist secret
+
+
+@pytest_asyncio.fixture
+async def api(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
+    settings = Settings(
+        JWT_SECRET=SecretStr(SECRET),
+        JOB_STREAM=f"test:{unique}:jobs",
+        RATE_LIMIT_RESEARCH_PER_HOUR=3,
+        LOG_FORMAT="console",
+    )
+    engine = make_engine(settings)
+    sessions = make_session_factory(engine)
+    async with sessions() as session:
+        user = User(email=f"{unique}@api.test", password_hash="x", role="user")
+        other = User(email=f"{unique}-other@api.test", password_hash="x", role="user")
+        session.add_all([user, other])
+        await session.commit()
+
+    def token(u: User) -> dict[str, str]:
+        t = create_access_token(u.id, u.role, SECRET, "HS256", timedelta(minutes=5))
+        return {"Authorization": f"Bearer {t}"}
+
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield {
+                "client": client,
+                "auth": token(user),
+                "other": token(other),
+                "user": user,
+                "sessions": sessions,
+                "valkey": valkey,
+                "stream": settings.JOB_STREAM,
+            }
+    async with sessions() as session:
+        await session.execute(delete(User).where(User.id.in_([user.id, other.id])))
+        await session.commit()
+    await valkey.delete(settings.JOB_STREAM, f"rl:research:user:{user.id}")
+    await engine.dispose()
+
+
+async def test_post_research_returns_202_and_enqueues(api: dict[str, Any]) -> None:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "Solar adoption in Kenya"}, headers=api["auth"]
+    )
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["status"] == "queued"
+    assert body["events_url"] == f"/api/v1/research/{body['run_id']}/events"
+    entries = await api["valkey"].xrange(api["stream"])
+    assert [e[1]["run_id"] for e in entries] == [body["run_id"]]
+    async with api["sessions"]() as session:
+        run = await session.get(ResearchRun, uuid.UUID(body["run_id"]))
+        assert run is not None
+        assert run.mode == "quick"
+        assert run.config_snapshot is not None
+        assert run.config_snapshot["sources"]["initial_cap"] == 6
+        assert run.prompt_bundle_version
+        assert run.model_config_hash
+
+
+async def test_idempotency_key_returns_same_run(api: dict[str, Any]) -> None:
+    headers = {**api["auth"], "Idempotency-Key": "abc-123"}
+    first = await api["client"].post(
+        "/api/v1/research", json={"topic": "Topic one"}, headers=headers
+    )
+    second = await api["client"].post(
+        "/api/v1/research", json={"topic": "Topic one"}, headers=headers
+    )
+    assert first.status_code == second.status_code == 202
+    assert first.json()["run_id"] == second.json()["run_id"]
+    assert len(await api["valkey"].xrange(api["stream"])) == 1  # enqueued once
+
+
+@pytest.mark.parametrize("topic", ["ab", "x" * 501, "  \n\t a "])
+async def test_topic_length_bounds(api: dict[str, Any], topic: str) -> None:
+    r = await api["client"].post("/api/v1/research", json={"topic": topic}, headers=api["auth"])
+    assert r.status_code == 422
+
+
+async def test_research_requires_auth(api: dict[str, Any]) -> None:
+    r = await api["client"].post("/api/v1/research", json={"topic": "Solar"})
+    assert r.status_code == 401
+
+
+async def test_hourly_research_limit_is_429(api: dict[str, Any]) -> None:
+    for i in range(3):  # the fixture sets RATE_LIMIT_RESEARCH_PER_HOUR=3
+        r = await api["client"].post(
+            "/api/v1/research", json={"topic": f"Topic {i}"}, headers=api["auth"]
+        )
+        assert r.status_code == 202
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "One too many"}, headers=api["auth"]
+    )
+    assert r.status_code == 429
+    assert r.headers["content-type"].startswith("application/problem+json")
+    assert int(r.headers["retry-after"]) > 0
+
+
+async def test_runs_are_private_to_their_owner(api: dict[str, Any]) -> None:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "Private topic"}, headers=api["auth"]
+    )
+    run_id = r.json()["run_id"]
+    assert (
+        await api["client"].get(f"/api/v1/research/{run_id}", headers=api["auth"])
+    ).status_code == 200
+    for path in ("", "/sources", "/agents", "/events"):
+        other = await api["client"].get(f"/api/v1/research/{run_id}{path}", headers=api["other"])
+        assert other.status_code == 404, path
+
+
+async def test_report_download_is_markdown(api: dict[str, Any]) -> None:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "Report topic"}, headers=api["auth"]
+    )
+    run_id = uuid.UUID(r.json()["run_id"])
+    report_id = stable_id(run_id, "report", 1)
+    async with api["sessions"]() as session:
+        session.add(
+            Report(
+                id=report_id,
+                run_id=run_id,
+                user_id=api["user"].id,
+                title="Solar: an overview",
+                structured={"sections": []},
+                markdown="# Solar\n\nText [1]\n",
+            )
+        )
+        await session.commit()
+    run = (await api["client"].get(f"/api/v1/research/{run_id}", headers=api["auth"])).json()
+    assert run["report_id"] == str(report_id)
+    d = await api["client"].get(
+        f"/api/v1/reports/{report_id}/download?format=md", headers=api["auth"]
+    )
+    assert d.status_code == 200
+    assert d.headers["content-type"].startswith("text/markdown")
+    assert 'filename="solar-an-overview.md"' in d.headers["content-disposition"]
+    assert d.text.startswith("# Solar")
+    assert (
+        await api["client"].get(f"/api/v1/reports/{report_id}", headers=api["other"])
+    ).status_code == 404
+    async with api["sessions"]() as session:
+        assert (
+            await session.scalar(select(Report.title).where(Report.id == report_id))
+            == "Solar: an overview"
+        )
+
+
+async def test_sse_replays_events_for_a_finished_run(api: dict[str, Any]) -> None:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "Events topic"}, headers=api["auth"]
+    )
+    run_id = r.json()["run_id"]
+    from app.observability.events import RunEventStream
+
+    events = RunEventStream(api["valkey"])
+    await events.append(run_id, "node_started", {"node": "plan_research"})
+    await events.append(run_id, "status", {"status": "completed"})
+    async with api["client"].stream(
+        "GET", f"/api/v1/research/{run_id}/events", headers=api["auth"]
+    ) as s:
+        assert s.headers["content-type"].startswith("text/event-stream")
+        body = "".join([chunk async for chunk in s.aiter_text()])
+    assert body.count("event: ") == 3  # queued, node_started, completed; the stream then closes
+    assert "plan_research" in body

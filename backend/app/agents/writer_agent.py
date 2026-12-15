@@ -1,0 +1,230 @@
+"""write_report (spec §5.3): five writer calls over validated findings, then deterministic sections.
+
+The model cites findings as ``F1..Fn``; code maps them to finding ids, drops unknown refs and
+strips any URL the model writes. Methodology and References are written by code from run data.
+"""
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+
+from app.agents.search_agent import load_sub_questions
+from app.db.models import Finding, Source
+from app.llm.client import CallContext
+from app.reports.renderer import strip_urls
+from app.schemas.research import DraftSection, WriterSections
+from app.workflows.deps import GraphDeps
+from app.workflows.instrument import RunAborted
+from app.workflows.state import ResearchState, stable_id
+
+REPORT_SECTIONS = [
+    "executive_summary",
+    "introduction",
+    "research_objectives",
+    "methodology",
+    "key_findings",
+    "detailed_analysis",
+    "advantages_limitations",
+    "challenges",
+    "future_opportunities",
+    "conflicting_evidence",
+    "limitations_unresolved",
+    "conclusion",
+    "references",
+]
+
+# spec §5.3 call plan; the executive summary is written last, from everything before it
+CALLS: list[tuple[list[tuple[str, str]], bool]] = [
+    ([("key_findings", "4-7 sentences on the most important, best-supported findings")], False),
+    (
+        [
+            ("introduction", "context and why the topic matters, 2-4 sentences"),
+            ("research_objectives", "the questions this report answers: {objectives}"),
+        ],
+        False,
+    ),
+    (
+        [
+            (
+                "detailed_analysis",
+                "the evidence organised by theme, one paragraph per theme; "
+                "a table only if findings give comparable numbers",
+            )
+        ],
+        False,
+    ),
+    (
+        [
+            ("advantages_limitations", "benefits and drawbacks the evidence shows"),
+            ("challenges", "obstacles and risks the evidence shows"),
+            ("future_opportunities", "outlook and forecasts the evidence supports"),
+        ],
+        False,
+    ),
+    (
+        [
+            ("conclusion", "what the evidence adds up to, 3-5 sentences"),
+            ("executive_summary", "3-5 sentences summarising the whole report for a busy reader"),
+        ],
+        True,
+    ),
+]
+MAX_PRIOR_CHARS = 2500
+
+
+async def _findings(deps: GraphDeps, ids: list[str]) -> list[dict[str, Any]]:
+    async with deps.sessions() as session:
+        rows = (
+            await session.execute(
+                select(
+                    Finding.id,
+                    Finding.statement,
+                    Finding.kind,
+                    Source.domain,
+                    Finding.sub_question_id,
+                )
+                .join(Source, Source.id == Finding.source_id)
+                .where(Finding.id.in_([uuid.UUID(i) for i in ids]))
+            )
+        ).all()
+    order = {fid: i for i, fid in enumerate(ids)}
+    rows = sorted(rows, key=lambda r: order[str(r.id)])
+    return [
+        {
+            "ref": f"F{i + 1}",
+            "id": str(r.id),
+            "statement": r.statement,
+            "kind": r.kind,
+            "source": r.domain,
+        }
+        for i, r in enumerate(rows)
+    ]
+
+
+def _convert(
+    section: DraftSection, refs: dict[str, str], run_id: str, stats: dict[str, int]
+) -> dict[str, Any]:
+    blocks: list[dict[str, Any]] = []
+    ordinal = 0
+    for paragraph in section.paragraphs:
+        claims = []
+        for claim in paragraph.claims:
+            text, urls = strip_urls(claim.text)
+            stats["urls_stripped"] += urls
+            ids = [refs[r] for r in claim.finding_refs if r in refs]
+            stats["unknown_refs"] += len(claim.finding_refs) - len(ids)
+            if not text:
+                continue
+            claims.append(
+                {
+                    "claim_id": str(stable_id(run_id, section.key, ordinal)),
+                    "text": text,
+                    "kind": claim.kind,
+                    "finding_ids": list(dict.fromkeys(ids)),
+                }
+            )
+            ordinal += 1
+        if claims:
+            blocks.append({"type": "paragraph", "claims": claims})
+    for table in section.tables:
+        ids = [refs[r] for r in table.finding_refs if r in refs]
+        if ids:  # a table without valid evidence is dropped, not published
+            blocks.append(
+                {
+                    "type": "table",
+                    "caption": strip_urls(table.caption)[0],
+                    "columns": [strip_urls(c)[0] for c in table.columns],
+                    "rows": [[strip_urls(c)[0] for c in row] for row in table.rows],
+                    "finding_ids": ids,
+                }
+            )
+    return {"key": section.key, "heading": strip_urls(section.heading)[0], "blocks": blocks}
+
+
+def _prior_text(sections: dict[str, dict[str, Any]]) -> str:
+    text = " ".join(
+        c["text"] for s in sections.values() for b in s["blocks"] for c in b.get("claims", [])
+    )
+    return text[:MAX_PRIOR_CHARS]
+
+
+def _methodology(state: ResearchState, n_sources: int, n_findings: int) -> dict[str, Any]:
+    run_id = state["run_id"]
+    sentences = [
+        f"This {state['mode']} research run broke the topic into sub-questions, searched the web "
+        "and academic indexes, and fetched public pages under a URL safety policy.",
+        f"It selected {n_sources} sources by semantic relevance and extracted {n_findings} "
+        "findings, each kept only if its supporting quote was found verbatim in the source text.",
+        "Every factual sentence cites the findings behind it; sentences without valid citations "
+        "were removed. Automated entailment checks and contradiction analysis are not yet applied, "
+        "so citations show where a statement comes from, not that it is proven.",
+    ]
+    return {
+        "key": "methodology",
+        "heading": "Methodology",
+        "blocks": [
+            {
+                "type": "paragraph",
+                "claims": [
+                    {
+                        "claim_id": str(stable_id(run_id, "methodology", i)),
+                        "text": t,
+                        "kind": "connective",
+                        "finding_ids": [],
+                    }
+                    for i, t in enumerate(sentences)
+                ],
+            }
+        ],
+    }
+
+
+async def write_report(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
+    findings = await _findings(deps, state.get("finding_ids", []))
+    if not findings:
+        raise RunAborted("no_evidence", "no quote-validated findings to write from")
+    refs = {f["ref"]: f["id"] for f in findings}
+    objectives = "; ".join(sq.question for sq in await load_sub_questions(deps, state["run_id"]))
+    written: dict[str, dict[str, Any]] = {}
+    stats = {"urls_stripped": 0, "unknown_refs": 0}
+    title: str | None = None
+    for sections, want_title in CALLS:
+        specs = [{"key": k, "instruction": i.format(objectives=objectives)} for k, i in sections]
+        prompt = deps.prompts.render(
+            "writer.sections",
+            {
+                "topic": state["topic"],
+                "sections": specs,
+                "want_title": want_title,
+                "prior": _prior_text(written),
+                "findings": findings,
+            },
+        )
+        ctx = CallContext(
+            node="write_report",
+            run_id=state["run_id"],
+            prompt_name=prompt.name,
+            prompt_version=prompt.version,
+        )
+        result = await deps.llm.complete("writer", prompt.messages, WriterSections, ctx=ctx)
+        wanted = {k for k, _ in sections}
+        for section in result.output.sections:
+            if section.key in wanted and section.key not in written:
+                written[section.key] = _convert(section, refs, state["run_id"], stats)
+        if want_title and result.output.title:
+            title = strip_urls(result.output.title)[0]
+    n_sources = len(state.get("selected_source_ids", []))
+    written["methodology"] = _methodology(state, n_sources, len(findings))
+    draft = {
+        "title": title or state["topic"][:200],
+        "sections": [written[k] for k in REPORT_SECTIONS if k in written],
+    }
+    warnings = []
+    if stats["urls_stripped"]:
+        warnings.append({"code": "llm_urls_stripped", "count": stats["urls_stripped"]})
+    return {
+        "draft": draft,
+        "warnings": warnings,
+        "_details": {**stats, "sections": len(draft["sections"])},
+    }

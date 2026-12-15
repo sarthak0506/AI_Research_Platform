@@ -13,6 +13,7 @@ COPY backend/alembic.ini ./
 FROM build AS test
 RUN uv sync --locked --no-install-project
 COPY backend/tests ./tests
+COPY config /app/config
 ENV PATH=/opt/venv/bin:$PATH
 CMD ["pytest", "tests/integration", "-m", "integration", "-q"]
 

@@ -1,0 +1,19 @@
+# Golden research topics (plan P3 T3.10, spec §12 worked example first). Used for the live end-to-end
+# check and, from Phase 6, for evaluation runs. Expected properties are checks, not answers.
+version: 1
+topics:
+  - id: india-genai-employment
+    topic: "Impact of Generative AI on Employment in India"
+    mode: quick
+    expect:
+      min_citations: 3
+      min_sources_selected: 3
+      sections: [executive_summary, introduction, key_findings, detailed_analysis, conclusion]
+  - id: india-ev-two-wheelers
+    topic: "Adoption of electric two-wheelers in India"
+    mode: quick
+    expect: { min_citations: 3, min_sources_selected: 3 }
+  - id: rooftop-solar-kenya
+    topic: "Rooftop solar adoption by small businesses in Kenya"
+    mode: quick
+    expect: { min_citations: 2, min_sources_selected: 2 }

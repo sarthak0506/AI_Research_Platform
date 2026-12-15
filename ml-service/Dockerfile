@@ -20,5 +20,5 @@ COPY --from=build /app/app /app/app
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=2 MODEL_CACHE_DIR=/models HF_HUB_DISABLE_TELEMETRY=1
 USER app
-EXPOSE 8001
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001"]
+EXPOSE 8100
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8100"]
