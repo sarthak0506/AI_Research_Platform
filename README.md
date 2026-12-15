@@ -4,7 +4,7 @@ Local-first, multi-agent research platform: four LangGraph agents (Search → Su
 into a cited, fact-checked report, behind guardrails, an LLM gateway (Groq primary, Ollama fallback), memory, a scoped
 semantic cache, evaluation and observability.
 
-**Status:** Phase 0 complete; Phase 1 core (API, auth, job queue, run events) implemented — see [docs/progress/](docs/progress/).
+**Status:** Phase 0 complete; Phase 1 core (API, auth, job queue, worker, run events) and the Phase 2 LLM client layer implemented — see [docs/progress/](docs/progress/).
 Design: [docs/plan/README.md](docs/plan/README.md) · Phase plans: [docs/superpowers/plans/](docs/superpowers/plans/)
 
 ## Quickstart
@@ -58,6 +58,7 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 |---|---|
 | 0 Foundations | Implemented and tested; live Groq call pending your key ([report](docs/progress/phase-0.md)) |
 | 1 Platform core | Core implemented and tested; worker loop, research endpoints and auth extras pending ([report](docs/progress/phase-1.md)) |
-| 2–11 | Planned ([phase plans](docs/superpowers/plans/)) |
+| 2 LLM gateway & client | Client layer built and tested against a fake gateway; live Groq/Ollama verification pending ([report](docs/progress/phase-2.md)) |
+| 3–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.
