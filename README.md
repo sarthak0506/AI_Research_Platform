@@ -23,6 +23,7 @@ make up           # builds the API and starts postgres, valkey, searxng, gateway
 make smoke        # checks the running stack over HTTP (no Groq calls)
 make integration  # queue, worker, LLM client tests inside the Compose network
 make llm-check    # one real planner call; VIA=fallback_1|fallback_2 tests a fallback provider
+make research TOPIC="..."   # one live Quick research run; the Markdown report is saved in reports/
 make smoke-live   # the live checks as tests (uses free-tier quota)
 make down         # stops the stack; data volumes are kept
 ```
@@ -62,6 +63,7 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 | 0 Foundations | Implemented and tested; live Groq call pending your key ([report](docs/progress/phase-0.md)) |
 | 1 Platform core | Core implemented and tested; worker loop, research endpoints and auth extras pending ([report](docs/progress/phase-1.md)) |
 | 2 LLM gateway & client | Complete and verified live on Groq and Gemma; OpenAI needs account credits ([report](docs/progress/phase-2.md)) |
+| 3 Walking skeleton | Complete: live Quick runs end to end with cited Markdown reports; resume after a worker kill verified ([report](docs/progress/phase-3.md)) |
 | 3–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.

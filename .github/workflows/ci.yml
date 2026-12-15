@@ -36,6 +36,40 @@ jobs:
       - name: Validate Compose file
         run: make compose-check
 
+  ml-service:
+    name: ml-service typecheck, tests (real model), image build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ml-service
+    env:
+      MODEL_CACHE_DIR: ${{ github.workspace }}/.model-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: ml-service/uv.lock
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Type check
+        run: uv run mypy
+      - name: Restore model cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .model-cache
+          key: ml-models-${{ hashFiles('ml-service/app/settings.py', 'ml-service/uv.lock') }}
+      - name: Download models (what the models-init service runs)
+        run: uv run python -m app.download
+      - name: Tests, including the real model
+        run: uv run pytest -q
+      - name: Build image
+        run: docker build -t researchos-ml:ci .
+
   infra-smoke:
     name: Core stack smoke test
     needs: quality

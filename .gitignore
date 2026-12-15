@@ -32,3 +32,6 @@ docker-compose.override.yml
 # Claude Code local state (agent worktrees, local settings)
 .claude/worktrees/
 .claude/settings.local.json
+
+# research reports saved by `make research`
+reports/
