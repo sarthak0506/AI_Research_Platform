@@ -19,10 +19,13 @@ import httpx
 from app.tools.search.base import (
     SearchError,
     SearchHit,
+    as_int,
+    bare_doi,
     clean_text,
     fetch_bytes,
     is_http_url,
     iso_date,
+    truncate,
 )
 
 API_URL = "https://api.openalex.org/works"
@@ -105,26 +108,10 @@ def parse_works(body: bytes) -> list[SearchHit]:
                 provider=OpenAlexSearch.name,
                 published_at=iso_date(work.get("publication_date")),
                 doi=doi,
-                citation_count=_as_int(work.get("cited_by_count")),
+                citation_count=as_int(work.get("cited_by_count")),
             )
         )
     return hits
-
-
-def _as_int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def bare_doi(value: object) -> str | None:
-    """``10.x/y`` from ``https://doi.org/10.x/y`` (OpenAlex's form), ``doi:10.x/y`` or bare."""
-    if not isinstance(value, str):
-        return None
-    doi = value.strip()
-    for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "doi:"):
-        if doi.lower().startswith(prefix):
-            doi = doi[len(prefix) :]
-            break
-    return doi if doi.startswith("10.") else None
 
 
 def _work_url(work: dict[str, Any], doi: str | None) -> str | None:
@@ -150,13 +137,7 @@ def rebuild_abstract(index: object, max_chars: int = SNIPPET_CHARS) -> str:
         if not isinstance(word, str) or not isinstance(positions, list):
             continue
         for raw in positions:
-            pos = _as_int(raw)
+            pos = as_int(raw)
             if pos is not None and 0 <= pos <= MAX_ABSTRACT_POSITION:
                 by_position[pos] = word
-    text = clean_text(" ".join(by_position[p] for p in sorted(by_position)))
-    if len(text) <= max_chars:
-        return text
-    cut = text[:max_chars]
-    if " " in cut:
-        cut = cut.rsplit(" ", 1)[0]
-    return cut.rstrip(" ,;:") + "…"
+    return truncate(clean_text(" ".join(by_position[p] for p in sorted(by_position))), max_chars)

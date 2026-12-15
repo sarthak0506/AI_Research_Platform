@@ -4,7 +4,7 @@
 (https://info.arxiv.org/help/api/user-manual.html). arXiv's terms of use ask for "no more than one
 request every three seconds" and a single connection at a time
 (https://info.arxiv.org/help/api/tou.html): one ``ArxivSearch`` instance serialises its requests
-behind an ``asyncio.Lock`` and spaces their starts by ``min_interval_s`` on a monotonic clock, so
+behind a ``RequestSpacer`` that spaces their starts by ``min_interval_s`` on a monotonic clock, so
 build it once per process and share it.
 
 Bad requests come back as HTTP 400 with a one-entry error feed whose ``id`` points at
@@ -21,7 +21,14 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
-from app.tools.search.base import SearchError, SearchHit, clean_text, fetch_bytes, iso_date
+from app.tools.search.base import (
+    RequestSpacer,
+    SearchError,
+    SearchHit,
+    clean_text,
+    fetch_bytes,
+    iso_date,
+)
 
 API_URL = "https://export.arxiv.org/api/query"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -46,10 +53,7 @@ class ArxivSearch:
         self.http = http
         self.min_interval_s = min_interval_s
         self.timeout_s = timeout_s
-        self._clock = clock
-        self._sleep = sleep
-        self._lock = asyncio.Lock()
-        self._last_start: float | None = None
+        self._spacer = RequestSpacer(min_interval_s, clock=clock, sleep=sleep)
 
     async def search(self, query: str, limit: int) -> list[SearchHit]:
         if limit <= 0:
@@ -61,12 +65,7 @@ class ArxivSearch:
             "sortBy": "relevance",
         }
         # Held for the whole request: one connection at a time, starts >= min_interval_s apart.
-        async with self._lock:
-            if self._last_start is not None:
-                wait = self._last_start + self.min_interval_s - self._clock()
-                if wait > 0:
-                    await self._sleep(wait)
-            self._last_start = self._clock()
+        async with self._spacer.turn():
             body = await fetch_bytes(
                 self.http,
                 self.name,
