@@ -4,7 +4,7 @@ Local-first, multi-agent research platform: four LangGraph agents (Search → Su
 into a cited, fact-checked report, behind guardrails, an LLM gateway (Groq primary; OpenAI and Gemma fallbacks), memory, a scoped
 semantic cache, evaluation and observability.
 
-**Status:** Phases 0–10 built and tested; live gaps and pending work are listed per phase in [docs/progress/](docs/progress/). Phase 11 is next.
+**Status:** Phases 0–11 built and tested locally; not released. The [acceptance sweep](docs/progress/phase-11.md#acceptance-sweep-222) lists what is met, what is partly met and what is pending; CI has not run on GitHub yet (no remote).
 Design: [docs/plan/README.md](docs/plan/README.md) · Phase plans: [docs/superpowers/plans/](docs/superpowers/plans/)
 
 ## Quickstart
@@ -116,6 +116,6 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 | 8 Product UI & exports | Built; 20/20 end-to-end tests pass on the real stack with a stub LLM ([report](docs/progress/phase-8.md)) |
 | 9 Admin UI & observability | Built and tested; Prometheus and Grafana verified live; Langfuse configured but not yet run live (disk) ([report](docs/progress/phase-9.md)) |
 | 10 Security evaluation | Built and tested; one live isolated run (20 benign controls, no false positives). Attack cases need licence-checked datasets you choose ([report](docs/progress/phase-10.md)) |
-| 11 Hardening & release | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
+| 11 Hardening & release | Built and checked locally: CI and security workflows (not yet run on GitHub), coverage gate, prod-like stack, backups, load test, docs, AWS skeleton (never applied). Acceptance: 7 of 16 met, 7 partly, 2 not met; v1.0.0 not tagged ([report](docs/progress/phase-11.md)) |
 
 Licensed under Apache-2.0.

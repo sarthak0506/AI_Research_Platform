@@ -3,7 +3,7 @@
 > **Amendment 2026-12-15 (user decision):** no Ollama. Fallbacks are OpenAI (`FALLBACK_1_API_KEY`, billed) and Gemma via Google AI Studio (`FALLBACK_2_API_KEY`); the primary key is `LLM_API_KEY`. See [ADR-0003](../adr/0003-llm-fallbacks-openai-gemma.md). Ollama references below are historical.
 
 
-**Status:** approved 2026-12-15 (Q1 = Bifrost). Phase 0 implemented and tested; live Groq call pending the key. See [../progress/phase-0.md](../progress/phase-0.md).
+**Status:** approved 2026-12-15 (Q1 = Bifrost). Phases 0–11 built; the acceptance sweep against §22.2 is in [../progress/phase-11.md](../progress/phase-11.md). Deviations from this design are recorded in the progress reports and [ADRs](../adr/).
 **Date:** 2026-12-15 · **Verified against:** official docs, PyPI/npm/GitHub/Docker Hub as of this date.
 
 ## Executive summary
