@@ -6,7 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, Body, Header, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
@@ -15,6 +15,7 @@ from app.api.deps import CurrentUser, SessionDep, SettingsDep, ValkeyDep
 from app.core.errors import ApiError
 from app.db.models import AgentExecution, Report, ResearchRun, RunSource, Source, User
 from app.observability.events import RunEventStream, format_sse
+from app.schemas.plan import PlanEdits
 from app.services.research import ResearchService
 from app.workflows.runner import TERMINAL
 
@@ -25,6 +26,8 @@ SSE_BLOCK_MS = 15_000
 class ResearchIn(BaseModel):
     topic: str = Field(min_length=3, max_length=500)
     mode: Literal["quick", "standard", "deep"] = "quick"
+    # None: the mode decides (deep asks, standard does not, quick never can)
+    require_plan_approval: bool | None = None
 
     @field_validator("topic")
     @classmethod
@@ -33,6 +36,13 @@ class ResearchIn(BaseModel):
         if len(value) < 3:
             raise ValueError("topic must have at least 3 characters")
         return value
+
+
+class ResumeIn(BaseModel):
+    """For a run awaiting input: the answer to its plan approval. Empty for other runs."""
+
+    decision: Literal["approve", "edit", "reject"] | None = None
+    edits: PlanEdits | None = None
 
 
 class ResearchCreated(BaseModel):
@@ -58,6 +68,8 @@ class RunOut(BaseModel):
     output_tokens: int
     est_cost_usd: Decimal
     report_id: uuid.UUID | None = None
+    require_plan_approval: bool | None = None
+    paused_at: datetime | None = None
 
 
 class SourceOut(BaseModel):
@@ -109,6 +121,8 @@ def _run_out(run: ResearchRun, report_id: uuid.UUID | None) -> RunOut:
         output_tokens=run.output_tokens,
         est_cost_usd=run.est_cost_usd,
         report_id=report_id,
+        require_plan_approval=run.require_plan_approval,
+        paused_at=run.paused_at,
     )
 
 
@@ -124,7 +138,7 @@ async def start_research(
 ) -> ResearchCreated:
     trace_id = getattr(request.state, "trace_id", None)
     run, _created = await ResearchService(session, valkey, settings).create_run(
-        user, body.topic, body.mode, idempotency_key, trace_id
+        user, body.topic, body.mode, idempotency_key, trace_id, body.require_plan_approval
     )
     return ResearchCreated(
         run_id=run.id, status=run.status, events_url=f"/api/v1/research/{run.id}/events"
@@ -170,6 +184,36 @@ async def get_run(run_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> 
         select(Report.id).where(Report.run_id == run.id).order_by(Report.version.desc())
     )
     return _run_out(run, report_id)
+
+
+@router.post("/{run_id}/cancel", response_model=RunOut)
+async def cancel_run(
+    run_id: uuid.UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    valkey: ValkeyDep,
+    settings: SettingsDep,
+) -> RunOut:
+    run = await owned_run(session, user, run_id)
+    run = await ResearchService(session, valkey, settings).cancel_run(run)
+    return _run_out(run, None)
+
+
+@router.post("/{run_id}/resume", status_code=202, response_model=RunOut)
+async def resume_run(
+    run_id: uuid.UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    valkey: ValkeyDep,
+    settings: SettingsDep,
+    body: Annotated[ResumeIn | None, Body()] = None,
+) -> RunOut:
+    run = await owned_run(session, user, run_id)
+    body = body or ResumeIn()
+    run = await ResearchService(session, valkey, settings).resume_run(
+        run, body.decision, body.edits
+    )
+    return _run_out(run, None)
 
 
 @router.get("/{run_id}/sources", response_model=list[SourceOut])

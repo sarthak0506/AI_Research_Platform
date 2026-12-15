@@ -33,7 +33,8 @@ def route_after_verify(state: ResearchState, deps: GraphDeps) -> Route:
 
 
 def recursion_limit(deps: GraphDeps, mode: str) -> int:
-    """Supersteps a run may take: the first pass (8), each search loop (7: targeted search to
-    verify), each write loop (2: revise and verify), plus slack for retries (builder's call)."""
+    """Supersteps a run may take: the first pass (9, with plan approval), each search loop (7:
+    targeted search to verify), each write loop (2: revise and verify), plus slack (builder's
+    call)."""
     loops = deps.limits(mode).loops
-    return 8 + 7 * loops.verify_to_search + 2 * loops.verify_to_writer + 10
+    return 9 + 7 * loops.verify_to_search + 2 * loops.verify_to_writer + 10

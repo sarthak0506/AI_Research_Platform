@@ -60,6 +60,7 @@ def test_valkey_socket_timeout_exceeds_blocking_reads() -> None:
 def test_graph_nodes_are_the_pipeline() -> None:
     assert [n for n, _, _ in NODES] == [
         "plan_research",
+        "approve_plan",
         "search_subquestion",
         "rank_and_select",
         "summarize",

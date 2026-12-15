@@ -24,6 +24,7 @@ from app.tools.fetch import FetchRefused
 from app.tools.ml_client import MlServiceError
 from app.tools.search.base import SearchHit, search_all
 from app.tools.url_policy import canonicalize_url, check_url
+from app.workflows.control import ensure_not_cancelled
 from app.workflows.deps import GraphDeps
 from app.workflows.state import ResearchState
 
@@ -212,6 +213,7 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
     async def one(canonical: str, hit: SearchHit) -> uuid.UUID | None:
         if canonical in existing:
             return existing[canonical]
+        await ensure_not_cancelled(deps.events.client, state["run_id"])  # before every fetch
         async with deps.url_lock(canonical):
             if found := await _existing_sources(deps, [canonical]):
                 return found[canonical]

@@ -17,9 +17,16 @@ from app.db.models import LlmCall, ResearchRun, User
 from app.llm.aliases import load_llm_config, model_config_hash
 from app.observability.events import RunEventStream
 from app.prompts.registry import prompt_bundle_version
+from app.schemas.plan import PlanEdits
 from app.workers.queue import JobQueue
 from app.workflows.config import load_modes
-from app.workflows.runner import topic_hash
+from app.workflows.control import (
+    AWAITING_INPUT_MAX,
+    CANCEL_GRACE_S,
+    clear_cancel,
+    request_cancel,
+)
+from app.workflows.runner import TERMINAL, topic_hash
 
 
 class ResearchService:
@@ -77,6 +84,7 @@ class ResearchService:
         mode: str,
         idempotency_key: str | None,
         trace_id: str | None = None,
+        require_plan_approval: bool | None = None,
     ) -> tuple[ResearchRun, bool]:
         if idempotency_key and (existing := await self._by_key(user, idempotency_key)):
             return existing, False
@@ -92,6 +100,7 @@ class ResearchService:
             status="queued",
             idempotency_key=idempotency_key,
             trace_id=trace_id,
+            require_plan_approval=require_plan_approval,
             config_snapshot=limits.model_dump(),
             pipeline_version=self.settings.PIPELINE_VERSION,
             prompt_bundle_version=prompt_bundle_version(),
@@ -109,3 +118,69 @@ class ResearchService:
         await queue.enqueue(str(run.id), "start")
         await RunEventStream(self.valkey).append(str(run.id), "status", {"status": "queued"})
         return run, True
+
+    async def cancel_run(self, run: ResearchRun) -> ResearchRun:
+        """Stop a run (spec §6.4). A run a worker holds becomes ``cancelling`` and stops at its
+        next check; a queued run or one waiting for input has no worker and is cancelled now."""
+        if run.status in TERMINAL:
+            raise ApiError(409, "Run already finished", detail=f"Its status is {run.status}.")
+        if run.status == "cancelling":
+            return run
+        limits = load_modes(self.settings.RESEARCH_MODES_PATH)[run.mode]
+        await request_cancel(self.valkey, str(run.id), limits.wall_clock_limit_s + CANCEL_GRACE_S)
+        if run.status in ("queued", "awaiting_input"):
+            now = datetime.now(UTC)
+            run.status, run.error_code, run.finished_at = "cancelled", "cancelled", now
+            run.paused_at = run.paused_at or now
+        else:
+            run.status = "cancelling"
+        await self.session.commit()
+        await RunEventStream(self.valkey).append(str(run.id), "status", {"status": run.status})
+        return run
+
+    async def resume_run(
+        self, run: ResearchRun, decision: str | None, edits: PlanEdits | None
+    ) -> ResearchRun:
+        """Continue a failed, cancelled or waiting run from its checkpoint (spec §6.4)."""
+        if run.status.startswith("completed"):
+            raise ApiError(409, "Run already completed")
+        if run.status not in ("failed", "cancelled", "awaiting_input"):
+            raise ApiError(409, "Run is still in progress", detail=f"Its status is {run.status}.")
+        now = datetime.now(UTC)
+        payload: dict[str, Any] = {}
+        if run.status == "awaiting_input":
+            if run.paused_at is not None and now - run.paused_at > AWAITING_INPUT_MAX:
+                run.status, run.error_code, run.finished_at = "cancelled", "input_expired", now
+                await self.session.commit()
+                raise ApiError(409, "The plan approval expired after 7 days")
+            if decision is None:
+                raise ApiError(422, "A decision is required: approve, edit or reject")
+            if decision == "edit":
+                limits = load_modes(self.settings.RESEARCH_MODES_PATH)[run.mode]
+                if edits is None:
+                    raise ApiError(422, "An edit needs the edited sub-questions")
+                if len(edits.sub_questions) > limits.sub_questions:
+                    raise ApiError(
+                        422, f"At most {limits.sub_questions} sub-questions in {run.mode} mode"
+                    )
+            if decision == "reject":
+                run.status, run.error_code, run.finished_at = "cancelled", "plan_rejected", now
+                await self.session.commit()
+                await RunEventStream(self.valkey).append(
+                    str(run.id), "status", {"status": "cancelled", "error_code": "plan_rejected"}
+                )
+                return run
+            payload = {
+                "decision": decision,
+                "edits": edits.model_dump() if edits is not None else None,
+            }
+        elif decision is not None:
+            raise ApiError(422, "A decision applies only to a run awaiting input")
+        await clear_cancel(self.valkey, str(run.id))
+        run.paused_at = run.paused_at or run.finished_at or now
+        run.status, run.finished_at, run.error_code, run.error_message = "queued", None, None, None
+        await self.session.commit()
+        queue = JobQueue.from_settings(self.valkey, self.settings, consumer="api")
+        await queue.enqueue(str(run.id), "resume", payload)
+        await RunEventStream(self.valkey).append(str(run.id), "status", {"status": "queued"})
+        return run

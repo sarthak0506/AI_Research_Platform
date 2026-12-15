@@ -1,6 +1,7 @@
 """Research worker process: ``python -m app.workers.main`` (Compose service ``worker``)."""
 
 import asyncio
+import contextlib
 import os
 import signal
 import socket
@@ -24,11 +25,13 @@ from app.tools.search import PROVIDER_NAMES, build_providers
 from app.workers.queue import JobQueue
 from app.workers.research_worker import Worker
 from app.workflows.config import load_modes
+from app.workflows.control import expire_awaiting_runs
 from app.workflows.deps import GraphDeps
 from app.workflows.graph import build_graph, open_checkpointer
 from app.workflows.runner import ResearchJobHandler
 
 log = structlog.get_logger(__name__)
+EXPIRE_SWEEP_S = 600
 
 
 def fetch_config(settings: Settings) -> FetchConfig:
@@ -92,9 +95,23 @@ async def run() -> None:
         worker = Worker(queue, handler, heartbeat_s=settings.JOB_HEARTBEAT_SECONDS)
         Path("/tmp/worker-ready").touch()  # noqa: S108 - container-local healthcheck marker
         log.info("worker_started", consumer=consumer, providers=enabled)
+        sweeper = asyncio.create_task(_expire_awaiting(deps, stop))
         await worker.run_forever(stop)
+        await sweeper
     await valkey.aclose()
     await engine.dispose()
+
+
+async def _expire_awaiting(deps: GraphDeps, stop: asyncio.Event) -> None:
+    """Every few minutes, cancel runs that waited for input longer than 7 days (spec §6.4)."""
+    while not stop.is_set():
+        try:
+            if expired := await expire_awaiting_runs(deps.sessions, deps.events):
+                log.info("awaiting_runs_expired", runs=expired)
+        except Exception as exc:  # a database or Valkey blip must not stop the worker
+            log.warning("expire_awaiting_failed", error=type(exc).__name__)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=EXPIRE_SWEEP_S)
 
 
 if __name__ == "__main__":

@@ -7,11 +7,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+from langgraph.errors import GraphBubbleUp
 from sqlalchemy import func, select, update
 
 from app.db.models import AgentExecution, LlmCall, ResearchRun
 from app.llm.usage import current_execution_id
 from app.workflows.budget import ABORT_WHEN_EXHAUSTED, load_budget
+from app.workflows.control import RunCancelled, ensure_not_cancelled
 from app.workflows.deps import GraphDeps
 from app.workflows.state import ResearchState
 
@@ -56,6 +58,7 @@ def instrument(
 ) -> Callable[[ResearchState], Awaitable[dict[str, Any]]]:
     async def node(state: ResearchState) -> dict[str, Any]:
         run_id = state["run_id"]
+        await ensure_not_cancelled(deps.events.client, run_id)
         await check_budget(deps, state, name)
         label = {"node": name} | ({"sub_question_id": state["sq_id"]} if "sq_id" in state else {})
         await deps.events.append(run_id, "node_started", label)
@@ -73,6 +76,12 @@ def instrument(
         token = current_execution_id.set(str(execution.id))
         try:
             result = await fn(state, deps)
+        except GraphBubbleUp:  # an interrupt: the node runs again when the user answers
+            await _finish(deps, execution.id, started, "awaiting_input", {})
+            raise
+        except RunCancelled:
+            await _finish(deps, execution.id, started, "cancelled", {})
+            raise
         except Exception as exc:
             await _finish(
                 deps,

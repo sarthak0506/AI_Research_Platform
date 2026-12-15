@@ -13,13 +13,14 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 import pytest_asyncio
+from app.core.errors import ApiError
 from app.core.settings import Settings
 from app.db.models import (
     AgentExecution,
@@ -41,7 +42,7 @@ from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
 from app.reports.sections import SECTIONS
 from app.research.credibility import load_credibility
-from app.schemas.plan import PlanScope, ResearchPlan, SubQuestion
+from app.schemas.plan import EditedSubQuestion, PlanEdits, PlanScope, ResearchPlan, SubQuestion
 from app.schemas.research import (
     ClaimCheck,
     ClaimChecks,
@@ -57,12 +58,14 @@ from app.schemas.research import (
     RevisedSections,
     WriterSections,
 )
+from app.services.research import ResearchService
 from app.tools.fetch import FetchResult
 from app.tools.ml_client import MlServiceError, NliScores
 from app.tools.search.base import SearchHit
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
 from app.workflows.config import load_modes
+from app.workflows.control import expire_awaiting_runs
 from app.workflows.deps import GraphDeps
 from app.workflows.graph import build_graph, open_checkpointer
 from app.workflows.runner import ResearchJobHandler
@@ -255,8 +258,13 @@ class FixedSearch:
     name: str = "fixed"
     domain_per_query: bool = False  # distinct domains per query (no run-wide domain cap effects)
     thin: str | None = None  # queries matching this regex (fullmatch) find a single page
+    on_search: Callable[[str], Awaitable[None]] | None = None
+    seen: list[str] = field(default_factory=list)
 
     async def search(self, query: str, limit: int) -> list[SearchHit]:
+        self.seen.append(query)
+        if self.on_search is not None:
+            await self.on_search(query)
         slug = re.sub(r"\W+", "-", query)
         site = f"{self.tag}-{slug.lower()[-12:].strip('-')}" if self.domain_per_query else self.tag
         if self.thin and re.fullmatch(self.thin, query):
@@ -389,6 +397,9 @@ async def _run(
     embedder: HashEmbedder | None = None,
     started_ago_s: float | None = None,
     search: FixedSearch | None = None,
+    kind: str = "start",
+    payload: dict[str, Any] | None = None,
+    require_plan_approval: bool | None = None,
 ) -> tuple[uuid.UUID, JobOutcome | Exception, HtmlFetcher]:
     sessions = env["sessions"]
     if run_id is None:
@@ -401,6 +412,7 @@ async def _run(
                     topic_masked="Rooftop solar adoption trends",
                     topic_hash="t",
                     mode=mode,
+                    require_plan_approval=require_plan_approval,
                     started_at=(
                         datetime.now(UTC) - timedelta(seconds=started_ago_s)
                         if started_ago_s is not None
@@ -426,7 +438,13 @@ async def _run(
         handler = ResearchJobHandler(deps, build_graph(deps, saver), max_deliveries=3)
         try:
             outcome: JobOutcome | Exception = await handler(
-                Job(entry_id="1-0", run_id=str(run_id), kind="start", deliveries=deliveries)
+                Job(
+                    entry_id="1-0",
+                    run_id=str(run_id),
+                    kind=kind,
+                    payload=payload or {},
+                    deliveries=deliveries,
+                )
             )
         except Exception as exc:
             outcome = exc
@@ -513,6 +531,7 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
         ).all()
         assert set(nodes) == {
             "plan_research",
+            "approve_plan",
             "search_subquestion",
             "rank_and_select",
             "summarize",
@@ -866,7 +885,176 @@ async def test_loop_caps_respected(env: dict[str, Any]) -> None:
         reviser_fixes=False,
         relevant_only=True,
     )
-    run_id, outcome, _ = await _run(env, llm, mode="deep", search=search)
+    run_id, outcome, _ = await _run(
+        env, llm, mode="deep", search=search, require_plan_approval=False
+    )
     assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
     assert await _executions(env, run_id, "targeted_search") == 2
     assert len(llm.revised) == 2
+
+
+def _service(env: dict[str, Any], session: Any) -> ResearchService:
+    return ResearchService(session, env["valkey"], env["settings"])
+
+
+async def _cancel(env: dict[str, Any], run_id: uuid.UUID) -> ResearchRun:
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        return await _service(env, session).cancel_run(run)
+
+
+async def _resume(
+    env: dict[str, Any],
+    run_id: uuid.UUID,
+    decision: str | None = None,
+    edits: PlanEdits | None = None,
+) -> ResearchRun:
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        return await _service(env, session).resume_run(run, decision, edits)
+
+
+async def _status(env: dict[str, Any], run_id: uuid.UUID) -> ResearchRun:
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        return run
+
+
+async def test_cancel_during_search_stops_within_one_node(env: dict[str, Any]) -> None:
+    run_id = await _new_run(env, mode="standard")
+    cancelled: list[ResearchRun] = []
+
+    async def cancel_once(_query: str) -> None:
+        if not cancelled:  # the user presses Cancel while the search branches run
+            cancelled.append(await _cancel(env, run_id))
+
+    search = FixedSearch(env["tag"], on_search=cancel_once)
+    llm = ScriptedLlm(n_sq=5)
+    _, outcome, _ = await _run(env, llm, run_id=run_id, mode="standard", search=search)
+    assert cancelled[0].status == "cancelling"
+    assert outcome == JobOutcome.CANCELLED, await _trace(env, run_id)
+    run = await _status(env, run_id)
+    assert (run.status, run.error_code) == ("cancelled", "cancelled")
+    assert await _executions(env, run_id, "rank_and_select") == 0  # stopped inside search
+    assert llm.calls["extractor"] == 0
+    assert not await env["valkey"].exists(f"run:{run_id}:cancel")  # cleared for a resume
+
+
+async def test_resume_after_cancel_completes(env: dict[str, Any]) -> None:
+    run_id = await _new_run(env, mode="standard")
+    pressed: list[bool] = []
+
+    async def cancel_once(_query: str) -> None:
+        if not pressed:
+            pressed.append(True)
+            await _cancel(env, run_id)
+
+    llm = ScriptedLlm(n_sq=5)
+    search = FixedSearch(env["tag"], on_search=cancel_once)
+    _, outcome, _ = await _run(env, llm, run_id=run_id, mode="standard", search=search)
+    assert outcome == JobOutcome.CANCELLED
+    resumed = await _resume(env, run_id)
+    assert resumed.status == "queued"
+    assert resumed.paused_at is not None  # the pause will not count against the wall clock
+    _, outcome, _ = await _run(env, llm, run_id=run_id, mode="standard", kind="resume")
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    run = await _status(env, run_id)
+    assert run.status.startswith("completed")
+    assert run.paused_at is None
+    assert await _executions(env, run_id, "plan_research") == 1  # the plan was not made again
+
+
+async def test_plan_approval_edits_are_used(env: dict[str, Any]) -> None:
+    search = FixedSearch(env["tag"])
+    llm = ScriptedLlm(n_sq=5)
+    run_id, outcome, _ = await _run(
+        env, llm, mode="standard", search=search, require_plan_approval=True
+    )
+    assert outcome == JobOutcome.AWAITING_INPUT, await _trace(env, run_id)
+    run = await _status(env, run_id)
+    assert run.status == "awaiting_input"
+    assert run.paused_at is not None
+    assert search.seen == []  # nothing searched before the user answers
+    edits = PlanEdits(
+        sub_questions=[
+            EditedSubQuestion(
+                id="sq2", question="How fast is rooftop solar growing?", queries=["solar growth"]
+            ),
+            EditedSubQuestion(
+                question="What do home batteries cost?", queries=["home battery cost"]
+            ),
+        ]
+    )
+    await _resume(env, run_id, "edit", edits)
+    _, outcome, _ = await _run(
+        env,
+        llm,
+        run_id=run_id,
+        mode="standard",
+        search=search,
+        kind="resume",
+        payload={"decision": "edit", "edits": edits.model_dump()},
+    )
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert sorted(search.seen) == ["home battery cost", "solar growth"]
+    first_pass = [
+        d for d in await _branches(env, run_id, "search_subquestion") if not d["gap_loop"]
+    ]
+    assert len(first_pass) == 2  # the edited sub-questions drive the branches
+    async with env["sessions"]() as session:
+        questions = list(
+            await session.scalars(
+                select(SubQuestionRow.question)
+                .where(SubQuestionRow.run_id == run_id)
+                .order_by(SubQuestionRow.ordinal)
+            )
+        )
+        stored = await session.get(ResearchRun, run_id)
+    assert questions == ["How fast is rooftop solar growing?", "What do home batteries cost?"]
+    assert await _executions(env, run_id, "plan_research") == 1
+    assert stored is not None
+    assert stored.plan is not None
+    assert len(stored.plan["edited_by_user"]["sub_questions"]) == 2
+
+
+async def test_quick_ignores_plan_approval(env: dict[str, Any]) -> None:
+    run_id, outcome, _ = await _run(env, ScriptedLlm(), require_plan_approval=True)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    (approval,) = await _branches(env, run_id, "approve_plan")
+    assert approval["approval"] == "not_required"
+
+
+async def test_plan_rejection_cancels_the_run(env: dict[str, Any]) -> None:
+    run_id, outcome, _ = await _run(
+        env, ScriptedLlm(n_sq=5), mode="standard", require_plan_approval=True
+    )
+    assert outcome == JobOutcome.AWAITING_INPUT
+    run = await _resume(env, run_id, "reject")
+    assert (run.status, run.error_code) == ("cancelled", "plan_rejected")
+
+
+async def test_interrupt_expires_after_7_days(env: dict[str, Any]) -> None:
+    run_id, outcome, _ = await _run(
+        env, ScriptedLlm(n_sq=5), mode="standard", require_plan_approval=True
+    )
+    assert outcome == JobOutcome.AWAITING_INPUT
+    events = RunEventStream(env["valkey"])
+    assert str(run_id) not in await expire_awaiting_runs(env["sessions"], events)
+    later = datetime.now(UTC) + timedelta(days=7, minutes=1)
+    assert str(run_id) in await expire_awaiting_runs(env["sessions"], events, now=later)
+    run = await _status(env, run_id)
+    assert (run.status, run.error_code) == ("cancelled", "input_expired")
+
+
+async def test_resume_rejected_for_completed_run(env: dict[str, Any]) -> None:
+    run_id, outcome, _ = await _run(env, ScriptedLlm())
+    assert outcome == JobOutcome.COMPLETED
+    with pytest.raises(ApiError) as caught:
+        await _resume(env, run_id)
+    assert caught.value.status == 409
+    with pytest.raises(ApiError) as caught:
+        await _cancel(env, run_id)
+    assert caught.value.status == 409

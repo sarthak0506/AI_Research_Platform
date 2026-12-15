@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 
 from app.db.models import LlmCall, ResearchRun
 from app.workflows.config import RunLimits
+from app.workflows.control import ensure_not_cancelled
 from app.workflows.deps import GraphDeps
 
 BILLABLE_STATUSES = ("ok", "invalid_output")
@@ -80,6 +81,9 @@ class RunBudget:
 
 
 async def load_budget(deps: GraphDeps, run_id: str, mode: str) -> RunBudget:
+    """The run's spend so far. Nodes call it before every LLM call, so it is also where a
+    cancelled run stops (raises ``RunCancelled``)."""
+    await ensure_not_cancelled(deps.events.client, run_id)
     rid = uuid.UUID(run_id)
     async with deps.sessions() as session:
         calls, tokens = (

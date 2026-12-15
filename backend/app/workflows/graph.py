@@ -15,6 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
 
+from app.agents.plan_approval import approve_plan
 from app.agents.planner import plan_research
 from app.agents.ranker import rank_and_select
 from app.agents.search_agent import search_subquestion
@@ -60,6 +61,7 @@ RETRY = RetryPolicy(
 # Node name, agent label, function. Edges are in ``build_graph``.
 NODES = [
     ("plan_research", "planner", plan_research),
+    ("approve_plan", "human", approve_plan),
     ("search_subquestion", "search", search_subquestion),
     ("rank_and_select", "ranker", rank_and_select),
     ("summarize", "extractor", summarize),
@@ -82,8 +84,9 @@ def build_graph(
             retry_policy=RETRY if name in IO_NODES else None,
         )
     builder.add_edge(START, "plan_research")
+    builder.add_edge("plan_research", "approve_plan")
     builder.add_conditional_edges(
-        "plan_research", lambda s: fan_out_search(s, deps), ["search_subquestion"]
+        "approve_plan", lambda s: fan_out_search(s, deps), ["search_subquestion"]
     )
     builder.add_edge("search_subquestion", "rank_and_select")
     builder.add_conditional_edges("rank_and_select", fan_out_summarize, ["summarize", "synthesize"])

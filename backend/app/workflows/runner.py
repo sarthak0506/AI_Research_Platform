@@ -6,12 +6,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+from langgraph.types import Command
 from sqlalchemy import select, update
 
 from app.db.models import ResearchRun
 from app.llm.client import GatewayRequestError, NodeError
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
+from app.workflows.control import RunCancelled, clear_cancel
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import RunAborted, set_run_status
 from app.workflows.routing import recursion_limit
@@ -19,6 +21,12 @@ from app.workflows.routing import recursion_limit
 log = structlog.get_logger(__name__)
 
 TERMINAL = {"completed", "completed_with_warnings", "failed", "cancelled"}
+
+
+def _outcome(status: str) -> JobOutcome:
+    if status.startswith("completed"):
+        return JobOutcome.COMPLETED
+    return JobOutcome.CANCELLED if status == "cancelled" else JobOutcome.FAILED
 
 
 def topic_hash(topic: str) -> str:
@@ -40,14 +48,18 @@ class ResearchJobHandler:
                 log.warning("job_for_unknown_run", run_id=job.run_id)
                 return JobOutcome.FAILED
             if run.status in TERMINAL:
-                return (
-                    JobOutcome.COMPLETED
-                    if run.status.startswith("completed")
-                    else JobOutcome.FAILED
-                )
+                return _outcome(run.status)
+            if run.status == "awaiting_input" and job.kind != "resume":
+                return JobOutcome.AWAITING_INPUT  # a redelivered job: still waiting for the user
+            now = datetime.now(UTC)
             values: dict[str, Any] = {"status": "running"}
             if run.started_at is None:
-                values["started_at"] = datetime.now(UTC)
+                values["started_at"] = now
+            elif run.paused_at is not None:
+                # a pause (waiting for the user, cancelled, failed) does not count against the
+                # wall-clock limit
+                values["started_at"] = run.started_at + (now - run.paused_at)
+            values["paused_at"] = None
             await session.execute(
                 update(ResearchRun).where(ResearchRun.id == run.id).values(**values)
             )
@@ -61,7 +73,15 @@ class ResearchJobHandler:
             "recursion_limit": recursion_limit(self.deps, run.mode),
         }
         snapshot = await self.graph.aget_state(config)
-        if snapshot.next:
+        graph_input: Any
+        if snapshot.interrupts:
+            if job.kind != "resume" or "decision" not in job.payload:
+                return await self._await_input(job, snapshot.interrupts)
+            graph_input = Command(resume=job.payload)  # the user's answer to the interrupt
+            await self.deps.events.append(
+                job.run_id, "resumed", {"decision": job.payload["decision"]}
+            )
+        elif snapshot.next:
             graph_input = None  # resume after the last completed node
             await self.deps.events.append(job.run_id, "resumed", {"next": list(snapshot.next)})
         else:
@@ -74,6 +94,18 @@ class ResearchJobHandler:
             }
         try:
             await self.graph.ainvoke(graph_input, config, durability="sync")
+        except RunCancelled as exc:
+            await clear_cancel(self.deps.events.client, job.run_id)
+            await set_run_status(
+                self.deps,
+                job.run_id,
+                "cancelled",
+                error_code="cancelled",
+                error_message=str(exc)[:300],
+                finished_at=datetime.now(UTC),
+            )
+            await self.deps.events.expire_after_end(job.run_id)
+            return JobOutcome.CANCELLED
         except RunAborted as exc:
             await self._fail(job, exc.code, str(exc))
             return JobOutcome.FAILED
@@ -106,8 +138,20 @@ class ResearchJobHandler:
                 return JobOutcome.FAILED
             log.exception("run_attempt_failed", run_id=job.run_id, attempt=job.deliveries)
             raise  # stays pending; reclaimed and resumed from the last checkpoint
+        snapshot = await self.graph.aget_state(config)
+        if snapshot.interrupts:
+            return await self._await_input(job, snapshot.interrupts)
         await self.deps.events.expire_after_end(job.run_id)
         return JobOutcome.COMPLETED
+
+    async def _await_input(self, job: Job, interrupts: Any) -> JobOutcome:
+        """The graph stopped for the user. No worker waits: the job is acked and the run
+        continues when ``POST /research/{id}/resume`` enqueues the answer (spec §6.4)."""
+        await set_run_status(self.deps, job.run_id, "awaiting_input", paused_at=datetime.now(UTC))
+        await self.deps.events.append(
+            job.run_id, "awaiting_input", {"interrupt": interrupts[0].value}
+        )
+        return JobOutcome.AWAITING_INPUT
 
     async def _fail(self, job: Job, code: str, message: str) -> None:
         log.warning("run_failed", run_id=job.run_id, code=code)

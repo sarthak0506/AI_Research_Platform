@@ -1,6 +1,7 @@
 """Research API in-process against real Postgres and Valkey. Jobs go to a private stream that no
 worker reads, so these tests never start a real (LLM-spending) run."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -188,3 +189,82 @@ async def test_sse_replays_events_for_a_finished_run(api: dict[str, Any]) -> Non
         body = "".join([chunk async for chunk in s.aiter_text()])
     assert body.count("event: ") == 3  # queued, node_started, completed; the stream then closes
     assert "plan_research" in body
+
+
+async def _set_status(api: dict[str, Any], run_id: str, status: str) -> None:
+    async with api["sessions"]() as session:
+        run = await session.get(ResearchRun, uuid.UUID(run_id))
+        assert run is not None
+        run.status = status
+        await session.commit()
+
+
+async def test_cancel_and_resume_endpoints(api: dict[str, Any]) -> None:
+    client, auth = api["client"], api["auth"]
+    r = await client.post(
+        "/api/v1/research",
+        json={"topic": "Heat pumps in cold climates", "mode": "standard"},
+        headers=auth,
+    )
+    run_id = r.json()["run_id"]
+    # a queued run has no worker yet: it is cancelled at once, with the flag set for the worker
+    r = await client.post(f"/api/v1/research/{run_id}/cancel", headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    assert await api["valkey"].exists(f"run:{run_id}:cancel")
+    assert (await client.post(f"/api/v1/research/{run_id}/cancel", headers=auth)).status_code == 409
+    # someone else's run is not found
+    other = await client.post(f"/api/v1/research/{run_id}/resume", headers=api["other"])
+    assert other.status_code == 404
+    # a decision only answers a run that awaits input
+    r = await client.post(
+        f"/api/v1/research/{run_id}/resume", json={"decision": "approve"}, headers=auth
+    )
+    assert r.status_code == 422
+    r = await client.post(f"/api/v1/research/{run_id}/resume", headers=auth)
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "queued"
+    assert not await api["valkey"].exists(f"run:{run_id}:cancel")
+    assert [e[1]["kind"] for e in await api["valkey"].xrange(api["stream"])] == ["start", "resume"]
+    await _set_status(api, run_id, "completed")
+    r = await client.post(f"/api/v1/research/{run_id}/resume", headers=auth)
+    assert r.status_code == 409
+    assert r.json()["title"] == "Run already completed"
+    await api["valkey"].delete(f"run:{run_id}:cancel")
+
+
+async def test_plan_approval_answer_is_validated(api: dict[str, Any]) -> None:
+    client, auth = api["client"], api["auth"]
+    r = await client.post(
+        "/api/v1/research",
+        json={
+            "topic": "Heat pumps in cold climates",
+            "mode": "standard",
+            "require_plan_approval": True,
+        },
+        headers=auth,
+    )
+    run_id = r.json()["run_id"]
+    await _set_status(api, run_id, "awaiting_input")
+    url = f"/api/v1/research/{run_id}/resume"
+    assert (await client.post(url, headers=auth)).status_code == 422  # no decision
+    assert (await client.post(url, json={"decision": "edit"}, headers=auth)).status_code == 422
+    too_many = {
+        "sub_questions": [{"question": f"Question number {i}?", "queries": ["q"]} for i in range(6)]
+    }  # standard allows 5
+    r = await client.post(url, json={"decision": "edit", "edits": too_many}, headers=auth)
+    assert r.status_code == 422
+    edits = {
+        "sub_questions": [
+            {
+                "id": "sq1",
+                "question": "Do heat pumps work at -20 C?",
+                "queries": ["heat pump -20C performance"],
+            }
+        ]
+    }
+    r = await client.post(url, json={"decision": "edit", "edits": edits}, headers=auth)
+    assert r.status_code == 202, r.text
+    assert r.json()["require_plan_approval"] is True
+    entries = await api["valkey"].xrange(api["stream"])
+    assert json.loads(entries[-1][1]["payload"])["edits"]["sub_questions"][0]["id"] == "sq1"

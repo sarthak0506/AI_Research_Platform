@@ -38,6 +38,7 @@ class RunLimits(_Frozen):
     tokens: Caps
     llm_calls: Caps
     wall_clock_limit_s: int
+    plan_approval: Literal["disabled", "optional", "enabled_by_default"] = "disabled"
 
 
 @cache

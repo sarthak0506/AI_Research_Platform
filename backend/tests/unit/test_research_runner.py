@@ -44,7 +44,7 @@ class _Session:
 
 class _Graph:
     async def aget_state(self, config: Any) -> Any:
-        return SimpleNamespace(next=("write_report",), values={})
+        return SimpleNamespace(next=("write_report",), values={}, interrupts=())
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> None:
         raise NodeError(
@@ -61,6 +61,7 @@ def _handler(failures: list[tuple[str, str]]) -> tuple[ResearchJobHandler, _Even
         started_at=1,
         topic_masked="t",
         mode="quick",
+        paused_at=None,
     )
     events = _Events()
     deps: Any = SimpleNamespace(

@@ -80,6 +80,10 @@ class ResearchRun(Base):
     created_at: Mapped[datetime] = _now()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    require_plan_approval: Mapped[bool | None] = mapped_column(Boolean)  # None: the mode decides
+    # when the run stopped progressing (waiting for input, cancelled, failed): the pause does not
+    # count against the wall-clock limit after a resume; awaiting_input expires 7 days after it
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SubQuestion(Base):
