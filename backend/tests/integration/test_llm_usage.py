@@ -6,7 +6,7 @@ from app.core.settings import Settings
 from app.db.models.llm import LlmCall
 from app.db.session import make_engine, make_session_factory
 from app.llm.usage import LlmCallRecord, UsageRecorder
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -47,4 +47,7 @@ async def test_recorder_writes_row_as_app_role_without_prompt_text() -> None:
         columns = {c.name for c in LlmCall.__table__.columns}
         assert not {"prompt", "messages", "content", "response"} & columns
     finally:
+        async with factory() as session:  # integration tests share the dev database: clean up
+            await session.execute(delete(LlmCall).where(LlmCall.run_id == run_id))
+            await session.commit()
         await engine.dispose()

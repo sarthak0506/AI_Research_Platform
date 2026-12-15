@@ -5,7 +5,7 @@ COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
 .PHONY: help setup secrets env-check sync hooks lint typecheck test up down ps logs \
-        compose-check smoke integration smoke-live reset
+        compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -54,6 +54,9 @@ smoke: ## Smoke tests against the running stack (no Groq calls)
 
 integration: ## Integration tests inside the Compose network (queue, events) against real services
 	$(COMPOSE) --profile core --profile test run --rm --build tests
+
+llm-check: ## One real planner call through the gateway (needs GROQ_API_KEY), e.g. make llm-check TOPIC="..."
+	$(COMPOSE) run --rm --no-deps api python -m app.llm.check $(TOPIC)
 
 smoke-live: ## One real Groq call through the gateway (uses free-tier quota)
 	cd backend && uv run pytest -m live

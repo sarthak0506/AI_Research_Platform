@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     VALKEY_DB_APP: int = 0
 
     GATEWAY_BASE_URL: str = "http://gateway:8080/v1"
+    GATEWAY_API_KEY: SecretStr = SecretStr("")
+    LLM_CONFIG_PATH: str = "/app/config/llm.yaml"
     SEARXNG_URL: str = "http://searxng:8080"
 
     def require(self, *names: str) -> None:
