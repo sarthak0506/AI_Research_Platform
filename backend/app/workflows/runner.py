@@ -20,11 +20,11 @@ from app.workflows.routing import recursion_limit
 
 log = structlog.get_logger(__name__)
 
-TERMINAL = {"completed", "completed_with_warnings", "failed", "cancelled"}
+TERMINAL = {"completed", "completed_with_warnings", "failed", "cancelled", "blocked"}
 
 
 def _outcome(status: str) -> JobOutcome:
-    if status.startswith("completed"):
+    if status.startswith("completed") or status == "blocked":  # the job's work is done
         return JobOutcome.COMPLETED
     return JobOutcome.CANCELLED if status == "cancelled" else JobOutcome.FAILED
 

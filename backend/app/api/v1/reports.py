@@ -35,6 +35,12 @@ async def owned_report(session: SessionDep, user: User, report_id: uuid.UUID) ->
         or (report.user_id != user.id and user.role != "admin")
     ):
         raise ApiError(404, "Report not found")
+    if report.status == "blocked" and user.role != "admin":
+        raise ApiError(
+            403,
+            "Report withheld",
+            detail="Too few of this report's claims were supported by its sources to show it.",
+        )
     return report
 
 

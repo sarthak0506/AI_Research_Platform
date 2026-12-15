@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from app.llm.aliases import AliasConfig, LlmConfig, ModelProfile
 from app.llm.breaker import CircuitBreaker
-from app.llm.quota import DAY_TTL_S, QuotaManager
+from app.llm.quota import DAY_TTL_S, QuotaDecision, QuotaManager
 from valkey.asyncio import Valkey
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -127,11 +127,13 @@ async def test_tpm_short_wait_vs_fallback(valkey: Valkey, unique: str) -> None:
     early = await quota.check(profile, 1_000)
     assert (early.kind, early.reason) == ("wait", "tpm")
     assert early.wait_s == pytest.approx(55)
-    assert not early.should_wait  # > 20 s: the client falls back instead of waiting
+    assert early.should_wait  # within a minute: waiting beats a worse or unavailable fallback
     clock.now = START + 45  # 50 s into the minute
     late = await quota.check(profile, 1_000)
     assert late.should_wait
     assert late.wait_s == pytest.approx(10)
+    # a provider-reported reset beyond a minute: the client falls back instead of waiting
+    assert not QuotaDecision("wait", wait_s=61).should_wait
 
 
 async def test_counter_ttl_48h(valkey: Valkey, unique: str) -> None:

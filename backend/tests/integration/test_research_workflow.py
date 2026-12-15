@@ -26,6 +26,7 @@ from app.db.models import (
     AgentExecution,
     Claim,
     Finding,
+    GuardrailEvent,
     LlmCall,
     Report,
     ResearchRun,
@@ -35,6 +36,7 @@ from app.db.models import (
 )
 from app.db.models import SubQuestion as SubQuestionRow
 from app.db.session import make_engine, make_session_factory
+from app.guardrails.providers import LocalGuardrailProvider
 from app.llm.aliases import load_llm_config
 from app.llm.client import LlmClient, LlmResult
 from app.llm.usage import current_execution_id
@@ -60,7 +62,7 @@ from app.schemas.research import (
 )
 from app.services.research import ResearchService
 from app.tools.fetch import FetchResult
-from app.tools.ml_client import MlServiceError, NliScores
+from app.tools.ml_client import MlServiceClient, MlServiceError, NliScores
 from app.tools.search.base import SearchHit
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
@@ -71,6 +73,8 @@ from app.workflows.graph import build_graph, open_checkpointer
 from app.workflows.runner import ResearchJobHandler
 from sqlalchemy import delete, func, select, text
 from valkey.asyncio import Valkey
+
+from tests.guard_fakes import FakeMl
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -260,6 +264,7 @@ class FixedSearch:
     thin: str | None = None  # queries matching this regex (fullmatch) find a single page
     on_search: Callable[[str], Awaitable[None]] | None = None
     seen: list[str] = field(default_factory=list)
+    unsafe_urls: list[str] = field(default_factory=list)  # added to every result list
 
     async def search(self, query: str, limit: int) -> list[SearchHit]:
         self.seen.append(query)
@@ -284,9 +289,11 @@ class FixedSearch:
                 )
             ]
         n = 5
+        urls = [*self.unsafe_urls]
+        urls += [f"https://{site}-site{i}.example.org/{slug}?utm_source=x" for i in range(n)]
         return [
             SearchHit(
-                url=f"https://{site}-site{i}.example.org/{slug}?utm_source=x",
+                url=url,
                 title=f"Page {i} {query}",
                 snippet="",
                 source_type="web",
@@ -295,7 +302,7 @@ class FixedSearch:
                 doi=None,
                 citation_count=None,
             )
-            for i in range(n)
+            for i, url in enumerate(urls)
         ]
 
 
@@ -351,6 +358,13 @@ class HashEmbedder:
         return out
 
 
+class NoSupportNli(HashEmbedder):
+    """An NLI stand-in that finds no claim supported: the report must be withheld."""
+
+    async def nli(self, pairs: list[tuple[str, str]]) -> list[NliScores]:
+        return [NliScores(0.0, 0.0, 1.0) for _ in pairs]
+
+
 class FlakyEmbedder(HashEmbedder):
     """Fails the ranker's sub-question embedding (texts ending in "?") a set number of times."""
 
@@ -366,7 +380,9 @@ class FlakyEmbedder(HashEmbedder):
 
 @pytest_asyncio.fixture
 async def env(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
-    settings = Settings()
+    # a private job stream: resume/cancel enqueue jobs, and a live worker on the shared Valkey
+    # must not pick them up
+    settings = Settings(JOB_STREAM=f"test:{unique}:jobs")
     engine = make_engine(settings)
     sessions = make_session_factory(engine)
     async with sessions() as session:
@@ -385,6 +401,7 @@ async def env(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
         await session.execute(delete(User).where(User.id == user.id))  # cascades to runs/reports
         await session.execute(delete(Source).where(Source.domain.like(f"{tag}-%")))
         await session.commit()
+    await valkey.delete(settings.JOB_STREAM)
     await engine.dispose()
 
 
@@ -433,6 +450,7 @@ async def _run(
         events=RunEventStream(env["valkey"]),
         modes=load_modes(str(CONFIG_DIR / "research_modes.yaml")),
         credibility=load_credibility(CONFIG_DIR / "credibility.yaml"),
+        guardrails=LocalGuardrailProvider(cast(MlServiceClient, FakeMl())),
     )
     async with open_checkpointer(env["settings"]) as saver:
         handler = ResearchJobHandler(deps, build_graph(deps, saver), max_deliveries=3)
@@ -540,6 +558,48 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
             "verify",
             "persist",
         }
+
+
+async def test_ip_literal_url_refused_and_logged(env: dict[str, Any]) -> None:
+    unsafe = ["http://10.0.0.5/admin", "http://169.254.169.254/latest/meta-data"]
+    search = FixedSearch(env["tag"], unsafe_urls=unsafe)
+    run_id, outcome, fetcher = await _run(env, ScriptedLlm(), search=search)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert not any("10.0.0.5" in u or "169.254" in u for u in fetcher.fetched)
+    async with env["sessions"]() as session:
+        events = (
+            await session.scalars(select(GuardrailEvent).where(GuardrailEvent.run_id == run_id))
+        ).all()
+        run = await session.get(ResearchRun, run_id)
+    assert events
+    assert {(e.stage, e.action, e.rule) for e in events} == {("tool", "block", "private_address")}
+    assert {e.excerpt for e in events} == {"10.0.0.5", "169.254.169.254"}
+    assert run is not None
+    assert "urls_refused" in {w["code"] for w in run.warnings}
+
+
+async def test_grounding_below_0_3_blocks_the_report(env: dict[str, Any]) -> None:
+    run_id, outcome, _ = await _run(env, ScriptedLlm(), embedder=NoSupportNli())
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        report = await session.scalar(select(Report).where(Report.run_id == run_id))
+        events = (
+            await session.scalars(
+                select(GuardrailEvent).where(
+                    GuardrailEvent.run_id == run_id, GuardrailEvent.detector == "grounding"
+                )
+            )
+        ).all()
+    assert run is not None
+    assert run.status == "blocked"
+    assert "report_blocked" in {w["code"] for w in run.warnings}
+    assert report is not None
+    assert report.status == "blocked"
+    assert [(e.stage, e.action, e.score) for e in events] == [("output", "block", 0.0)]
+    kinds = [fields["type"] for _, fields in await env["valkey"].xrange(f"run:{run_id}:events")]
+    assert "run_blocked" in kinds
+    assert "report_ready" not in kinds
 
 
 async def test_crash_in_writer_resumes_without_duplicates(env: dict[str, Any]) -> None:

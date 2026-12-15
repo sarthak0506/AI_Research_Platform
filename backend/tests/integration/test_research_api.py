@@ -213,6 +213,32 @@ async def test_runs_are_private_to_their_owner(api: dict[str, Any]) -> None:
         assert other.status_code == 404, path
 
 
+async def test_blocked_report_is_withheld_from_its_owner(api: dict[str, Any]) -> None:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "Blocked topic"}, headers=api["auth"]
+    )
+    run_id = uuid.UUID(r.json()["run_id"])
+    report_id = stable_id(run_id, "report", 1)
+    async with api["sessions"]() as session:
+        session.add(
+            Report(
+                id=report_id,
+                run_id=run_id,
+                user_id=api["user"].id,
+                title="Unsupported",
+                structured={"sections": []},
+                markdown="# Unsupported\n",
+                status="blocked",
+            )
+        )
+        await session.commit()
+    for path in ("", "/download?format=md"):
+        got = await api["client"].get(f"/api/v1/reports/{report_id}{path}", headers=api["auth"])
+        assert got.status_code == 403, path
+        assert got.json()["title"] == "Report withheld"
+        assert "Unsupported" not in got.text
+
+
 async def test_report_download_is_markdown(api: dict[str, Any]) -> None:
     r = await api["client"].post(
         "/api/v1/research", json={"topic": "Report topic"}, headers=api["auth"]

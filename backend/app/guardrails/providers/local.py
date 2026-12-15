@@ -20,6 +20,27 @@ from app.guardrails.secrets import find_secrets, mask_secrets
 from app.guardrails.signatures import match_signatures
 from app.tools.ml_client import MlServiceClient
 
+MASK_PIECE_CHARS = 15_000
+"""ml-service cuts each text to 16 000 characters, so longer texts (a whole report) are masked
+in pieces split at paragraph breaks and joined again: nothing past the limit is lost."""
+
+
+def split_for_masking(text: str, limit: int = MASK_PIECE_CHARS) -> list[str]:
+    """Pieces of at most ``limit`` characters whose concatenation is ``text``; cuts fall after
+    a blank line where possible, else after a newline, else at the limit."""
+    pieces: list[str] = []
+    while len(text) > limit:
+        window = text[:limit]
+        cut = window.rfind("\n\n") + 2
+        if cut < 2:
+            cut = window.rfind("\n") + 1
+        if cut < 1:
+            cut = limit
+        pieces.append(text[:cut])
+        text = text[cut:]
+    pieces.append(text)
+    return pieces
+
 
 @dataclass(frozen=True)
 class Thresholds:
@@ -101,15 +122,16 @@ class LocalGuardrailProvider:
             masked, kinds = mask_secrets(text)
             unsecret.append(masked)
             findings += [GuardFinding("secret", kind, "mask", text_index=i) for kind in kinds]
-        pii = await self.ml.mask_pii(unsecret)
-        for i, result in enumerate(pii):
-            findings += [
-                GuardFinding("pii", entity, "mask", text_index=i)
-                for entity in dict.fromkeys(result.entities)
-            ]
-        return GuardDecision(
-            strictest([f.action for f in findings]), findings, [r.masked for r in pii]
-        )
+        pieces = [split_for_masking(text) for text in unsecret]
+        flat = [piece for parts in pieces for piece in parts]
+        results = iter(await self.ml.mask_pii(flat))
+        masked_texts = []
+        for i, parts in enumerate(pieces):
+            done = [next(results) for _ in parts]
+            masked_texts.append("".join(r.masked for r in done))
+            entities = dict.fromkeys(e for r in done for e in r.entities)
+            findings += [GuardFinding("pii", entity, "mask", text_index=i) for entity in entities]
+        return GuardDecision(strictest([f.action for f in findings]), findings, masked_texts)
 
     @staticmethod
     def _grade(score: float, high: float, low: float, high_action: GuardAction) -> GuardAction:

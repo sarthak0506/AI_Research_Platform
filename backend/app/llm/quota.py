@@ -16,7 +16,10 @@ from typing import Any, Literal
 
 from app.llm.aliases import LlmConfig
 
-MAX_WAIT_S = 20.0
+MAX_WAIT_S = 60.0
+"""Longest wait for a per-minute limit before falling back. 20 s was too short live (2026-12-15):
+parallel writer calls drained Groq's token bucket and its reset exceeded 20 s, while both
+fallbacks were unavailable, so the run failed. A minute fits every mode's wall clock."""
 DAY_TTL_S = 48 * 3600
 MINUTE_TTL_S = 120
 

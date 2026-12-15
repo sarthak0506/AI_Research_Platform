@@ -1,8 +1,9 @@
 """Quota- and breaker-aware LLM client: alias -> profile chain -> gateway (spec §15.3).
 
 For each profile in the alias chain: skip it if its breaker is open or its daily quota is gone;
-wait for a per-minute limit only if the wait is <= 20 s; call the gateway's OpenAI-compatible
-``/chat/completions`` with a strict JSON schema; on 429 / 5xx / timeout record it on the breaker and
+wait for a per-minute limit only if the wait is <= MAX_WAIT_S (60 s); call the gateway's
+OpenAI-compatible ``/chat/completions`` with a strict JSON schema; on a short 429 wait and retry
+(at most twice), on a long 429 / 5xx / timeout record it on the breaker and
 try the next profile; on an invalid reply make ONE repair call, then move on. Any other 4xx (bad
 key, bad request) is a configuration error and is raised at once — falling back would hide it.
 """

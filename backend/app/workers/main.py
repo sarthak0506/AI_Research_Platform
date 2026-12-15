@@ -14,6 +14,7 @@ from app.core.logging import configure_logging
 from app.core.settings import Settings, get_settings
 from app.core.valkey import make_valkey
 from app.db.session import make_engine, make_session_factory
+from app.guardrails.providers import get_guardrail_provider
 from app.llm.factory import build_llm_client
 from app.llm.usage import UsageRecorder
 from app.observability.events import RunEventStream
@@ -67,6 +68,7 @@ async def run() -> None:
         httpx.AsyncClient() as ml_http,
         open_checkpointer(settings) as checkpointer,
     ):
+        ml = MlServiceClient(settings.ML_SERVICE_URL, ml_http)
         deps = GraphDeps(
             settings=settings,
             sessions=sessions,
@@ -83,7 +85,8 @@ async def run() -> None:
                 ),
             ),
             fetcher=SafeFetcher(fetch_config(settings), cache=valkey),
-            ml=MlServiceClient(settings.ML_SERVICE_URL, ml_http),
+            ml=ml,
+            guardrails=get_guardrail_provider(settings, ml),
             events=RunEventStream(valkey),
             credibility=load_credibility(Path(settings.CREDIBILITY_PATH)),
             modes=load_modes(settings.RESEARCH_MODES_PATH),

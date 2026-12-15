@@ -18,6 +18,14 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import RunSource, Source, SourceChunk, SubQuestion
+from app.guardrails import GuardContext
+from app.guardrails.tools import (
+    ToolRefusal,
+    authorize_tool,
+    fetch_refusal,
+    host_of,
+    refusal_rows,
+)
 from app.research.credibility import SourceMeta, score_credibility
 from app.tools.extract import chunk_text, extract_text
 from app.tools.fetch import FetchRefused
@@ -49,8 +57,15 @@ async def load_sub_questions(deps: GraphDeps, run_id: str) -> list[SubQuestion]:
 
 
 async def _candidates(
-    deps: GraphDeps, sq: SubQuestion, failures: Counter[str], queries: list[str] | None = None
+    deps: GraphDeps,
+    sq: SubQuestion,
+    failures: Counter[str],
+    queries: list[str] | None = None,
+    refused: list[ToolRefusal] | None = None,
 ) -> list[tuple[str, SearchHit]]:
+    """Search hits as (canonical URL, hit), deduplicated; a URL the static policy refuses is
+    dropped and, when ``refused`` is given, recorded there."""
+    authorize_tool("search", "web_search")
     hits: list[SearchHit] = []
     for query in queries or sq.queries:
         found, failed = await search_all(deps.providers, query, HITS_PER_PROVIDER)
@@ -63,7 +78,14 @@ async def _candidates(
             canonical = canonicalize_url(hit.url)
         except ValueError:
             continue
-        if canonical in seen or not check_url(canonical).allowed:
+        if canonical in seen:
+            continue
+        decision = check_url(canonical)
+        if not decision.allowed:
+            if refused is not None:
+                refused.append(
+                    ToolRefusal("search", "fetch_url", decision.reason, host_of(hit.url))
+                )
             continue
         seen.add(canonical)
         out.append((canonical, hit))
@@ -204,8 +226,10 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
     if sq is None:
         raise LookupError(f"sub-question {sq_id} missing; plan_research writes it first")
     failures: Counter[str] = Counter()
-    candidates = await _candidates(deps, sq, failures, state.get("queries"))
+    refused: list[ToolRefusal] = []
+    candidates = await _candidates(deps, sq, failures, state.get("queries"), refused)
     order = candidates[: state["page_budget"]]
+    allowed = {canonical for canonical, _ in candidates}
 
     existing = await _existing_sources(deps, [c for c, _ in order])
     skipped: Counter[str] = Counter()
@@ -214,6 +238,10 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
         if canonical in existing:
             return existing[canonical]
         await ensure_not_cancelled(deps.events.client, state["run_id"])  # before every fetch
+        authorize_tool("search", "fetch_url")
+        if refusal := fetch_refusal(canonical, allowed):
+            refused.append(refusal)
+            return None
         async with deps.url_lock(canonical):
             if found := await _existing_sources(deps, [canonical]):
                 return found[canonical]
@@ -221,6 +249,10 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
 
     source_ids = await asyncio.gather(*(one(c, h) for c, h in order))
     stored = list(dict.fromkeys(s for s in source_ids if s is not None))
+    if refused:
+        async with deps.sessions() as session:
+            session.add_all(refusal_rows(refused, GuardContext(run_id=state["run_id"])))
+            await session.commit()
     if stored:
         async with deps.sessions() as session:
             await session.execute(
@@ -242,6 +274,15 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
                 "sub_question": sq.sq_key,
                 "count": sum(skipped.values()),
                 "reasons": dict(skipped),
+            }
+        )
+    if refused:
+        warnings.append(
+            {
+                "code": "urls_refused",
+                "sub_question": sq.sq_key,
+                "count": len(refused),
+                "reasons": dict(Counter(r.reason for r in refused)),
             }
         )
     if failures:

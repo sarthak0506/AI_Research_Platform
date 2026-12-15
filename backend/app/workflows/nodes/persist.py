@@ -7,11 +7,13 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
     AgentExecution,
     Claim,
     Finding,
+    GuardrailEvent,
     LlmCall,
     Report,
     ResearchRun,
@@ -19,6 +21,9 @@ from app.db.models import (
     Source,
     SubQuestion,
 )
+from app.guardrails import GuardContext
+from app.guardrails.events import event_rows
+from app.guardrails.output import MIN_GROUNDING, grounding_blocks, sanitize_markdown
 from app.reports.renderer import ReferenceEntry, build_citation_map, render_markdown
 from app.reports.sections import (
     RunFacts,
@@ -107,6 +112,43 @@ def overall_label(verification: dict[str, Any], kept: set[str]) -> str | None:
     return confidence_label(mean, 2 if multi else 1, any(r.get("tier1") for r in results))
 
 
+def _paragraph_claims(draft: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        c
+        for sec in draft["sections"]
+        for b in sec["blocks"]
+        if b.get("type") == "paragraph"
+        for c in b["claims"]
+    ]
+
+
+async def _mask_output(
+    deps: GraphDeps,
+    state: ResearchState,
+    draft: dict[str, Any],
+    markdown: str,
+    session: AsyncSession,
+    warnings: list[dict[str, Any]],
+) -> str:
+    """Mask secrets and contact/identity numbers in the Markdown, title and claim texts (the
+    stored structured report too, not only what is rendered); record what was masked."""
+    claims = _paragraph_claims(draft)
+    texts = [markdown, draft.get("title") or "", *(c["text"] for c in claims)]
+    ctx = GuardContext(run_id=state["run_id"], user_id=state["user_id"])
+    decision = await deps.guardrails.check("output", texts, ctx)
+    masked = decision.masked_texts or texts
+    if decision.action == "allow":
+        return markdown
+    if draft.get("title"):
+        draft["title"] = masked[1]
+    for claim, text in zip(claims, masked[2:], strict=True):
+        claim["text"] = text
+    session.add_all(event_rows("output", decision, ctx, excerpts=masked))
+    kinds = sorted({f.rule for f in decision.findings})
+    warnings.append({"code": "output_masked", "kinds": kinds})
+    return masked[0]
+
+
 async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
     run_id = uuid.UUID(state["run_id"])
     verification = state.get("verification", {})
@@ -190,6 +232,26 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
         markdown = render_markdown(
             draft, finding_source, numbers, references, datetime.now(UTC).date().isoformat()
         )
+        allowed = {s.url for s in sources} | {s.canonical_url for s in sources}
+        markdown, cleaned = sanitize_markdown(markdown, allowed)
+        if cleaned:
+            warnings.append({"code": "output_sanitized", **cleaned})
+        markdown = await _mask_output(deps, state, draft, markdown, session, warnings)
+        blocked = grounding_blocks(draft["verification"])
+        if blocked:
+            rate = draft["verification"]["support_rate"]
+            warnings.append({"code": "report_blocked", "reason": "grounding", "support_rate": rate})
+            session.add(
+                GuardrailEvent(
+                    run_id=run_id,
+                    user_id=uuid.UUID(state["user_id"]),
+                    stage="output",
+                    action="block",
+                    detector="grounding",
+                    rule=f"support_rate_below_{MIN_GROUNDING}",
+                    score=rate,
+                )
+            )
         report_id = stable_id(run_id, "report", 1)
         await session.execute(
             insert(Report)
@@ -201,7 +263,7 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
                 title=draft["title"],
                 structured=draft,
                 markdown=markdown,
-                status="final",
+                status="blocked" if blocked else "final",
                 confidence_label=overall_label(verification, kept),
             )
             .on_conflict_do_nothing()
@@ -233,7 +295,7 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
                 .values(citation_number=n)
             )
         totals = await run_totals(session, run_id)
-        status = "completed_with_warnings" if warnings else "completed"
+        status = "blocked" if blocked else "completed_with_warnings" if warnings else "completed"
         await session.execute(
             update(ResearchRun)
             .where(ResearchRun.id == run_id)
@@ -245,7 +307,10 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
             )
         )
         await session.commit()
-    await deps.events.append(state["run_id"], "report_ready", {"report_id": str(report_id)})
+    if blocked:
+        await deps.events.append(state["run_id"], "run_blocked", {"reason": "grounding"})
+    else:
+        await deps.events.append(state["run_id"], "report_ready", {"report_id": str(report_id)})
     await deps.events.append(state["run_id"], "status", {"status": status})
     return {
         "report_id": str(report_id),
