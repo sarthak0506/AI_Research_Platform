@@ -8,6 +8,7 @@ from app.llm.client import NodeError
 from app.schemas.research import ExtractedFinding
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
+from app.workflows.config import load_modes
 from app.workflows.runner import ResearchJobHandler
 
 RUN_ID = str(uuid.uuid4())
@@ -62,7 +63,11 @@ def _handler(failures: list[tuple[str, str]]) -> tuple[ResearchJobHandler, _Even
         mode="quick",
     )
     events = _Events()
-    deps: Any = SimpleNamespace(sessions=lambda: _Session(run), events=events)
+    deps: Any = SimpleNamespace(
+        sessions=lambda: _Session(run),
+        events=events,
+        limits=load_modes("../config/research_modes.yaml").get,
+    )
     handler = ResearchJobHandler(deps, _Graph(), max_deliveries=3)
 
     async def fail(job: Job, code: str, message: str) -> None:

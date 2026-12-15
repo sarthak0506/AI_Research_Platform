@@ -24,11 +24,17 @@ class Caps(_Frozen):
     hard_cap: int
 
 
+class LoopLimits(_Frozen):
+    verify_to_search: int
+    verify_to_writer: int
+
+
 class RunLimits(_Frozen):
     sub_questions: int
     chunks_per_sub_question: int = 5
     sources: SourceLimits
     max_pages_fetched: int
+    loops: LoopLimits = LoopLimits(verify_to_search=0, verify_to_writer=0)
     tokens: Caps
     llm_calls: Caps
     wall_clock_limit_s: int

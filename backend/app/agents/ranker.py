@@ -111,6 +111,7 @@ async def rank_and_select(state: ResearchState, deps: GraphDeps) -> dict[str, An
 
     per_sq = deps.limits(state["mode"]).chunks_per_sub_question
     budget = extraction_budget(deps)
+    done = set(state.get("extracted_chunk_ids", []))
     chunk_ids_by_sq: dict[str, list[str]] = {}
     batches: list[dict[str, Any]] = []
     async with deps.sessions() as session:
@@ -141,7 +142,11 @@ async def rank_and_select(state: ResearchState, deps: GraphDeps) -> dict[str, An
                 )
             ).all()
             chunk_ids_by_sq[str(sq.id)] = [str(r.id) for r in rows]
-            refs = [ChunkRef(str(r.id), r.text, float(r.similarity)) for r in rows]
+            refs = [
+                ChunkRef(str(r.id), r.text, float(r.similarity))
+                for r in rows
+                if str(r.id) not in done  # a gap loop extracts only new evidence
+            ]
             batches += [
                 {"sq_id": str(sq.id), "chunk_ids": [c.chunk_id for c in batch]}
                 for batch in pack_batches(refs, budget)

@@ -4,6 +4,7 @@ The model cites findings as ``F1..Fn``; code maps them to finding ids, drops unk
 strips any URL the model writes. Methodology and References are written by code from run data.
 """
 
+import copy
 import uuid
 from typing import Any
 
@@ -14,10 +15,12 @@ from app.core.aio import gather_or_cancel
 from app.db.models import Finding, Source
 from app.llm.client import CallContext
 from app.reports.renderer import strip_urls
-from app.schemas.research import DraftSection, WriterSections
+from app.schemas.research import DraftSection, RevisedSections, WriterSections
+from app.tools.extract import estimate_tokens
 from app.workflows.budget import WRITER_RESERVE_TOKENS, load_budget
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import RunAborted
+from app.workflows.routing import WRITER_FIXABLE
 from app.workflows.state import ResearchState, stable_id
 
 REPORT_SECTIONS = [
@@ -178,30 +181,20 @@ def _evidence_list(
         "report could be written, so the quote-validated findings are listed as extracted, "
         "without synthesis, comparison or conclusions."
     )
+    disclosure_claim = {
+        "claim_id": str(stable_id(run_id, "key_findings", "disclosure")),
+        "text": disclosure,
+        "kind": "connective",
+        "finding_ids": [],
+    }
+    # Methodology and Limitations are added by persist from run data, like every report's.
     sections = [
         {
             "key": "key_findings",
             "heading": "Key Findings",
-            "blocks": [{"type": "paragraph", "claims": [c]} for c in claims],
-        },
-        _methodology(state, len(state.get("selected_source_ids", [])), len(findings)),
-        {
-            "key": "limitations_unresolved",
-            "heading": "Limitations & Unresolved Claims",
-            "blocks": [
-                {
-                    "type": "paragraph",
-                    "claims": [
-                        {
-                            "claim_id": str(stable_id(run_id, "limitations_unresolved", 0)),
-                            "text": disclosure,
-                            "kind": "connective",
-                            "finding_ids": [],
-                        }
-                    ],
-                }
-            ],
-        },
+            "blocks": [{"type": "paragraph", "claims": [disclosure_claim]}]
+            + [{"type": "paragraph", "claims": [c]} for c in claims],
+        }
     ]
     return {
         "draft": {"title": state["topic"][:200], "sections": sections, "degraded": True},
@@ -217,34 +210,87 @@ def _prior_text(sections: dict[str, dict[str, Any]]) -> str:
     return text[:MAX_PRIOR_CHARS]
 
 
-def _methodology(state: ResearchState, n_sources: int, n_findings: int) -> dict[str, Any]:
-    run_id = state["run_id"]
-    sentences = [
-        f"This {state['mode']} research run broke the topic into sub-questions, searched the web "
-        "and academic indexes, and fetched public pages under a URL safety policy.",
-        f"It selected {n_sources} sources by semantic relevance and extracted {n_findings} "
-        "findings, each kept only if its supporting quote was found verbatim in the source text.",
-        "Every factual sentence cites the findings behind it; sentences without valid citations "
-        "were removed. Automated entailment checks and contradiction analysis are not yet applied, "
-        "so citations show where a statement comes from, not that it is proven.",
-    ]
-    return {
-        "key": "methodology",
-        "heading": "Methodology",
-        "blocks": [
+REVISE_SECTIONS_PER_CALL = 3
+REVISE_MAX_OUT = 2500  # config/llm.yaml writer max_tokens
+
+
+async def _revise(
+    state: ResearchState, deps: GraphDeps, findings: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Rewrite only the sections the verifier flagged (spec §6.5 write loop)."""
+    verification = state.get("verification") or {}
+    loops = dict(state.get("loops") or {})
+    loops["write"] = loops.get("write", 0) + 1
+    draft = copy.deepcopy(state["draft"])
+    refs = {f["ref"]: f["id"] for f in findings}
+    ref_of = {f["id"]: f["ref"] for f in findings}
+    problems: dict[str, list[dict[str, str]]] = {}
+    for issue in verification.get("issues", []):
+        if issue["type"] in WRITER_FIXABLE and issue.get("section"):
+            problems.setdefault(issue["section"], []).append(
+                {"text": issue.get("text", ""), "detail": issue["detail"]}
+            )
+    by_key = {sec["key"]: sec for sec in draft["sections"]}
+    keys = [k for k in problems if k in by_key]
+    stats = {"urls_stripped": 0, "unknown_refs": 0}
+    warnings: list[dict[str, Any]] = []
+    revised = 0
+    for start in range(0, len(keys), REVISE_SECTIONS_PER_CALL):
+        group = keys[start : start + REVISE_SECTIONS_PER_CALL]
+        prompt = deps.prompts.render(
+            "writer.revise",
             {
-                "type": "paragraph",
-                "claims": [
+                "topic": state["topic"],
+                "sections": [
                     {
-                        "claim_id": str(stable_id(run_id, "methodology", i)),
-                        "text": t,
-                        "kind": "connective",
-                        "finding_ids": [],
+                        "key": k,
+                        "heading": by_key[k]["heading"],
+                        "claims": [
+                            {
+                                "text": c["text"],
+                                "refs": [ref_of[f] for f in c["finding_ids"] if f in ref_of],
+                            }
+                            for b in by_key[k]["blocks"]
+                            if b.get("type") == "paragraph"
+                            for c in b["claims"]
+                        ],
+                        "problems": problems[k],
                     }
-                    for i, t in enumerate(sentences)
+                    for k in group
                 ],
-            }
-        ],
+                "findings": findings,
+            },
+        )
+        budget = await load_budget(deps, state["run_id"], state["mode"])
+        need = estimate_tokens(" ".join(m["content"] for m in prompt.messages)) + REVISE_MAX_OUT
+        if not budget.can_afford(1, need):
+            warnings.append(
+                budget.as_warning(
+                    budget.exhausted() or "insufficient_for_revision", "skipped_revision"
+                )
+            )
+            break
+        ctx = CallContext(
+            node="write_report",
+            run_id=state["run_id"],
+            prompt_name=prompt.name,
+            prompt_version=prompt.version,
+        )
+        output = (
+            await deps.llm.complete("writer", prompt.messages, RevisedSections, ctx=ctx)
+        ).output
+        for section in output.sections:
+            if section.key in group:
+                new = _convert(section, refs, state["run_id"], stats)
+                by_key[section.key].update(blocks=new["blocks"])
+                revised += 1
+    if stats["urls_stripped"]:
+        warnings.append({"code": "llm_urls_stripped", "count": stats["urls_stripped"]})
+    return {
+        "draft": draft,
+        "loops": loops,
+        "warnings": warnings,
+        "_details": {"revision": loops["write"], "sections_revised": revised, **stats},
     }
 
 
@@ -254,6 +300,8 @@ async def write_report(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
     findings = await _findings(deps, digest.get("representatives") or state.get("finding_ids", []))
     if not findings:
         raise RunAborted("no_evidence", "no quote-validated findings to write from")
+    if state.get("draft") and (state.get("verification") or {}).get("issues"):
+        return await _revise(state, deps, findings)
     budget = await load_budget(deps, state["run_id"], state["mode"])
     if not budget.can_afford(len(CALLS), WRITER_RESERVE_TOKENS):
         reason = budget.exhausted() or "insufficient_for_writer"
@@ -304,8 +352,6 @@ async def write_report(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
     _keep(written, final, last[0], refs, state["run_id"], stats)
     if final.title:
         title = strip_urls(final.title)[0]
-    n_sources = len(state.get("selected_source_ids", []))
-    written["methodology"] = _methodology(state, n_sources, len(findings))
     draft = {
         "title": title or state["topic"][:200],
         "sections": [written[k] for k in REPORT_SECTIONS if k in written],

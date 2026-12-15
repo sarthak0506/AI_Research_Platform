@@ -92,7 +92,8 @@ def render_markdown(
                 sentences = []
                 for claim in block.get("claims", []):
                     marker = _markers(claim.get("finding_ids", []), finding_source, numbers)
-                    sentences.append(claim["text"] + (f" {marker}" if marker else ""))
+                    badge = f" *({claim['badge']})*" if claim.get("badge") else ""
+                    sentences.append(claim["text"] + (f" {marker}" if marker else "") + badge)
                 lines += [" ".join(sentences), ""]
             elif block.get("type") == "table":
                 marker = _markers(block.get("finding_ids", []), finding_source, numbers)

@@ -20,6 +20,7 @@ from app.agents.ranker import rank_and_select
 from app.agents.search_agent import search_subquestion
 from app.agents.summarize_agent import summarize
 from app.agents.synthesizer import synthesize
+from app.agents.targeted_search import targeted_search
 from app.agents.verifier_agent import verify
 from app.agents.writer_agent import write_report
 from app.core.settings import Settings
@@ -27,6 +28,7 @@ from app.tools.ml_client import MlServiceError
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import instrument
 from app.workflows.nodes.persist import persist
+from app.workflows.routing import route_after_verify
 from app.workflows.state import ResearchState
 
 CHECKPOINT_SCHEMA = "langgraph"
@@ -64,6 +66,7 @@ NODES = [
     ("synthesize", "synthesizer", synthesize),
     ("write_report", "writer", write_report),
     ("verify", "verifier", verify),
+    ("targeted_search", "planner", targeted_search),
     ("persist", "persist", persist),
 ]
 
@@ -87,7 +90,21 @@ def build_graph(
     builder.add_edge("summarize", "synthesize")
     builder.add_edge("synthesize", "write_report")
     builder.add_edge("write_report", "verify")
-    builder.add_edge("verify", "persist")
+    builder.add_conditional_edges(
+        "verify",
+        lambda s: route_after_verify(s, deps),
+        # Phase 6 adds the evaluator; until then "evaluate" finalises the report
+        {
+            "targeted_search": "targeted_search",
+            "write_report": "write_report",
+            "evaluate": "persist",
+        },
+    )
+    builder.add_conditional_edges(
+        "targeted_search",
+        lambda s: fan_out_gap_search(s, deps),
+        ["search_subquestion", "rank_and_select"],
+    )
     builder.add_edge("persist", END)
     return builder.compile(checkpointer=checkpointer)
 
@@ -110,6 +127,20 @@ def fan_out_search(state: ResearchState, deps: GraphDeps) -> list[Send]:
         Send("search_subquestion", _base(state) | {"sq_id": sq, "page_budget": budget})
         for sq, budget in zip(sq_ids, budgets, strict=True)
     ]
+
+
+def fan_out_gap_search(state: ResearchState, deps: GraphDeps) -> list[Send] | str:
+    """Gap loop: search only the thin sub-questions, with their new queries."""
+    limits = deps.limits(state["mode"])
+    budget = max(2, limits.max_pages_fetched // max(1, limits.sub_questions))
+    sends = [
+        Send(
+            "search_subquestion",
+            _base(state) | {"sq_id": sq, "page_budget": budget, "queries": queries},
+        )
+        for sq, queries in (state.get("gap_queries") or {}).items()
+    ]
+    return sends or "rank_and_select"  # nothing new to search: re-rank with the extra sources
 
 
 def fan_out_summarize(state: ResearchState) -> list[Send] | str:

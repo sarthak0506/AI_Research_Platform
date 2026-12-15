@@ -110,3 +110,40 @@ class ConflictJudgements(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     judgements: list[ConflictJudgement] = Field(max_length=24)
+
+
+ClaimVerdict = Literal["supported", "partially_supported", "unsupported", "contradicted"]
+
+
+class ClaimCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claim_ref: str = Field(pattern=r"^K\d{1,3}$")
+    verdict: ClaimVerdict
+    reason: str = Field(max_length=300)
+
+
+@register_schema("verifier.claims")
+class ClaimChecks(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    checks: list[ClaimCheck] = Field(max_length=12)
+
+
+class GapQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sq_ref: str = Field(pattern=r"^S\d{1,2}$")
+    queries: list[str] = Field(min_length=1, max_length=3)
+
+
+@register_schema("planner.gap_queries")
+class GapQueries(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[GapQuery] = Field(max_length=8)
+
+
+@register_schema("writer.revise")
+class RevisedSections(WriterSections):
+    """Same shape as ``WriterSections``; a separate name so usage is attributed per prompt."""

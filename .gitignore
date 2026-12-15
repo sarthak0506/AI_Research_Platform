@@ -34,4 +34,4 @@ docker-compose.override.yml
 .claude/settings.local.json
 
 # research reports saved by `make research`
-reports/
+/reports/

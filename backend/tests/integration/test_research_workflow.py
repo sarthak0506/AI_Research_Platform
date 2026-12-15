@@ -32,15 +32,19 @@ from app.db.models import (
     Source,
     User,
 )
+from app.db.models import SubQuestion as SubQuestionRow
 from app.db.session import make_engine, make_session_factory
 from app.llm.aliases import load_llm_config
 from app.llm.client import LlmClient, LlmResult
 from app.llm.usage import current_execution_id
 from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
+from app.reports.sections import SECTIONS
 from app.research.credibility import load_credibility
 from app.schemas.plan import PlanScope, ResearchPlan, SubQuestion
 from app.schemas.research import (
+    ClaimCheck,
+    ClaimChecks,
     ConflictJudgement,
     ConflictJudgements,
     DraftClaim,
@@ -48,10 +52,13 @@ from app.schemas.research import (
     DraftSection,
     ExtractedFinding,
     ExtractedFindings,
+    GapQueries,
+    GapQuery,
+    RevisedSections,
     WriterSections,
 )
 from app.tools.fetch import FetchResult
-from app.tools.ml_client import MlServiceError
+from app.tools.ml_client import MlServiceError, NliScores
 from app.tools.search.base import SearchHit
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
@@ -68,6 +75,8 @@ CONFIG_DIR = next(
     p for p in (Path("/app/config"), Path(__file__).resolve().parents[3] / "config") if p.exists()
 )
 PAGE_MARKER = "UNTRUSTEDPAGETEXT"
+REPORT_SECTION_KEYS = [k for k, _ in SECTIONS]
+DETERMINISTIC = {"methodology", "conflicting_evidence", "limitations_unresolved", "references"}
 
 
 class ScriptedLlm:
@@ -79,11 +88,21 @@ class ScriptedLlm:
         n_sq: int = 3,
         same_queries: bool = False,
         on_call: Callable[[str], Awaitable[None]] | None = None,
+        unsupported_in: frozenset[str] = frozenset(),
+        reviser_fixes: bool = True,
+        invent: bool = True,
+        relevant_only: bool = False,
     ) -> None:
         self.calls: Counter[str] = Counter()
         self.fail_writer_once = fail_writer_once
         self.n_sq, self.same_queries = n_sq, same_queries
         self.on_call = on_call  # e.g. records llm_calls rows so budgets see usage
+        # sections where the writer adds a sentence its citation does not support
+        self.unsupported_in, self.reviser_fixes = unsupported_in, reviser_fixes
+        self.invent = invent  # add a sentence citing a finding that does not exist (F999)
+        # like a real extractor, quote only excerpts about this sub-question ("aspect-<n>" pages)
+        self.relevant_only = relevant_only
+        self.revised: list[list[str]] = []  # section keys sent to each revision call
         # the real model config: extraction batches are packed against its limits
         self.config = load_llm_config(CONFIG_DIR / "llm.yaml", os.environ)
         self.overrides: dict[str, Any] = {}
@@ -95,8 +114,21 @@ class ScriptedLlm:
         if self.on_call is not None:
             await self.on_call(alias)
         user = messages[-1]["content"]
-        if alias == "planner":
-            out: Any = ResearchPlan(
+        if alias == "planner" and schema is GapQueries:
+            aspects = re.findall(r'<sub_question id="(S\d+)">\s*.*?aspect (\d+)', user, re.S)
+            out: Any = GapQueries(
+                items=[
+                    GapQuery(sq_ref=g, queries=[f"rooftop solar aspect {n} data"])
+                    for g, n in aspects
+                ]
+            )
+        elif alias == "verifier":
+            claims = re.findall(r'<claim id="(K\d+)">', user)
+            out = ClaimChecks(
+                checks=[ClaimCheck(claim_ref=k, verdict="supported", reason="ok") for k in claims]
+            )
+        elif alias == "planner":
+            out = ResearchPlan(
                 intent="Understand rooftop solar adoption",
                 scope=PlanScope(geography=None, timeframe=None, audience=None),
                 sub_questions=[
@@ -111,6 +143,10 @@ class ScriptedLlm:
             )
         elif alias == "extractor":
             chunks = re.findall(r'<chunk id="(C\d+)" source="[^"]*">\n(.*?)\n</chunk>', user, re.S)
+            if self.relevant_only:
+                aspect = re.search(r"aspect (\d+)", user)
+                tag = f"aspect-{aspect.group(1)}" if aspect else ""
+                chunks = [(ref, body) for ref, body in chunks if tag in body]
             findings = []
             for ref, body in chunks[:4]:
                 sentence = next(
@@ -152,33 +188,52 @@ class ScriptedLlm:
                 self.fail_writer_once = False
                 raise RuntimeError("simulated worker crash during write_report")
             keys = re.findall(r'- key "(\w+)"', user)
-            refs = re.findall(r"^(F\d+) ", user, re.M)
+            statements = dict(re.findall(r"^(F\d+) \[[^\]]*\] (.*)$", user, re.M))
+            refs = list(statements)
+            revising = "Sections to revise" in user
+            if revising:
+                self.revised.append(keys)
+
+            def claims_for(k: str) -> list[DraftClaim]:
+                # a faithful sentence: the first finding's statement, cited (plus a URL to strip)
+                out = [
+                    DraftClaim(
+                        text=f"{statements[refs[0]]} (see https://evil.example/x).",
+                        kind="factual",
+                        finding_refs=refs[:1],
+                    ),
+                    DraftClaim(text="In addition,", kind="connective", finding_refs=[]),
+                ]
+                if revising and self.reviser_fixes:
+                    return out  # the reviser drops what the verifier flagged
+                if self.invent:
+                    out.append(
+                        DraftClaim(
+                            text="An invented statistic of 87%.",
+                            kind="factual",
+                            finding_refs=["F999"],
+                        )
+                    )
+                if k in self.unsupported_in:
+                    out.append(
+                        DraftClaim(
+                            text="Wind turbines dominate offshore electricity in Norway.",
+                            kind="factual",
+                            finding_refs=refs[1:2],
+                        )
+                    )
+                return out
+
             sections = [
                 DraftSection(
                     key=k,
                     heading=k.replace("_", " ").title(),
                     tables=[],
-                    paragraphs=[
-                        DraftParagraph(
-                            claims=[
-                                DraftClaim(
-                                    text=f"Evidence on {k} (see https://evil.example/x).",
-                                    kind="factual",
-                                    finding_refs=refs[:2],
-                                ),
-                                DraftClaim(text="In addition,", kind="connective", finding_refs=[]),
-                                DraftClaim(
-                                    text="An invented statistic of 87%.",
-                                    kind="factual",
-                                    finding_refs=["F999"],
-                                ),
-                            ]
-                        )
-                    ],
+                    paragraphs=[DraftParagraph(claims=claims_for(k))],
                 )
                 for k in keys
             ]
-            out = WriterSections(
+            out = (RevisedSections if revising else WriterSections)(
                 title="Rooftop solar adoption" if "concise title" in user else None,
                 sections=sections,
             )
@@ -198,12 +253,32 @@ class ScriptedLlm:
 class FixedSearch:
     tag: str
     name: str = "fixed"
+    domain_per_query: bool = False  # distinct domains per query (no run-wide domain cap effects)
+    thin: str | None = None  # queries matching this regex (fullmatch) find a single page
 
     async def search(self, query: str, limit: int) -> list[SearchHit]:
         slug = re.sub(r"\W+", "-", query)
+        site = f"{self.tag}-{slug.lower()[-12:].strip('-')}" if self.domain_per_query else self.tag
+        if self.thin and re.fullmatch(self.thin, query):
+            # one page, the same for every thin query: searching again finds nothing new
+            aspect = re.search(r"aspect (\d+)", query)
+            page = f"rooftop-solar-aspect-{aspect.group(1) if aspect else 0}-only"
+            return [
+                SearchHit(
+                    url=f"https://{self.tag}-thin-site0.example.org/{page}",
+                    title=f"Thin page {page}",
+                    snippet="",
+                    source_type="web",
+                    provider="fixed",
+                    published_at="2025-06-01",
+                    doi=None,
+                    citation_count=None,
+                )
+            ]
+        n = 5
         return [
             SearchHit(
-                url=f"https://{self.tag}-site{i}.example.org/{slug}?utm_source=x",
+                url=f"https://{site}-site{i}.example.org/{slug}?utm_source=x",
                 title=f"Page {i} {query}",
                 snippet="",
                 source_type="web",
@@ -212,7 +287,7 @@ class FixedSearch:
                 doi=None,
                 citation_count=None,
             )
-            for i in range(5)
+            for i in range(n)
         ]
 
 
@@ -257,6 +332,15 @@ class HashEmbedder:
 
     async def ready(self) -> bool:
         return True
+
+    async def nli(self, pairs: list[tuple[str, str]]) -> list[NliScores]:
+        """Stand-in for the NLI model: the share of the hypothesis's words found in the premise."""
+        out = []
+        for premise, hypothesis in pairs:
+            words = set(re.findall(r"\w+", hypothesis.lower()))
+            overlap = len(words & set(re.findall(r"\w+", premise.lower()))) / max(1, len(words))
+            out.append(NliScores(round(overlap, 4), 0.0, round(1 - overlap, 4)))
+        return out
 
 
 class FlakyEmbedder(HashEmbedder):
@@ -304,6 +388,7 @@ async def _run(
     mode: str = "quick",
     embedder: HashEmbedder | None = None,
     started_ago_s: float | None = None,
+    search: FixedSearch | None = None,
 ) -> tuple[uuid.UUID, JobOutcome | Exception, HtmlFetcher]:
     sessions = env["sessions"]
     if run_id is None:
@@ -330,7 +415,7 @@ async def _run(
         sessions=sessions,
         llm=cast(LlmClient, llm),
         prompts=PromptRegistry(),
-        providers=[FixedSearch(env["tag"])],
+        providers=[search or FixedSearch(env["tag"])],
         fetcher=cast(Any, fetcher),
         ml=cast(Any, embedder or HashEmbedder()),
         events=RunEventStream(env["valkey"]),
@@ -372,7 +457,10 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
     assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
     assert llm.calls["planner"] == 1
     assert llm.calls["extractor"] == 3
-    assert llm.calls["writer"] == 5
+    assert llm.calls["writer"] == 5 + 3  # 9 sections cite F999: one revision, 3 per call
+    assert sorted(k for call in llm.revised for k in call) == sorted(
+        k for k in REPORT_SECTION_KEYS if k not in DETERMINISTIC
+    )
     assert llm.calls["synthesizer"] <= 1  # one batched call, only if unsettled pairs exist
     assert len(fetcher.fetched) <= 12  # quick: max_pages_fetched
     assert all("utm_source" not in u for u in fetcher.fetched)  # canonicalised before fetching
@@ -405,7 +493,17 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
         assert not any("does not appear anywhere" in f.quote for f in findings)
         claims = (await session.scalars(select(Claim).where(Claim.report_id == report.id))).all()
         assert claims
-        assert {c.verdict for c in claims} <= {"cited", "connective"}
+        assert {c.verdict for c in claims} <= {"supported", "partially_supported", "connective"}
+        factual = [c for c in claims if c.kind == "factual"]
+        assert factual
+        assert all(c.p_entail is not None and c.confidence_label for c in factual)
+        headings = re.findall(r"^## (.+)$", md, re.M)
+        assert headings == [h for _, h in SECTIONS][: len(headings)]  # all 13, in order
+        assert len(headings) == 13
+        assert "No material conflicts were found" in md or "The sources disagree" in md
+        # the stub records no llm_calls rows here; Methodology reports exactly that
+        assert "Language models used: none recorded." in md
+        assert re.search(r"Of \d+ candidate pages, \d+ were stored and \d+ selected", md)
         nodes = (
             await session.scalars(
                 select(AgentExecution.node).where(
@@ -493,12 +591,10 @@ async def test_standard_fans_out_5_branches(env: dict[str, Any]) -> None:
     llm = ScriptedLlm(n_sq=5)
     run_id, outcome, fetcher = await _run(env, llm, mode="standard")
     assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
-    search = await _branches(env, run_id, "search_subquestion")
-    summarize = await _branches(env, run_id, "summarize")
+    search = [d for d in await _branches(env, run_id, "search_subquestion") if not d["gap_loop"]]
     assert len(search) == 5
     assert len({d["sub_question_id"] for d in search}) == 5
-    assert len(summarize) == 5
-    assert llm.calls["extractor"] == 5
+    assert llm.calls["extractor"] >= 5  # one batch per sub-question (+ gap-loop batches)
     assert sum(d["candidates"] for d in search) <= 30  # standard: max_pages_fetched shared
     assert len(fetcher.fetched) == len(set(fetcher.fetched))
 
@@ -592,6 +688,7 @@ async def test_token_cap_triggers_degraded_path_and_warning(env: dict[str, Any])
         report = await session.scalar(select(Report).where(Report.run_id == run_id))
         assert report is not None
         assert "listed as extracted, without synthesis" in report.markdown
+        assert "Language models used: stub/scripted." in report.markdown  # from llm_calls rows
         assert "[1]" in report.markdown  # every listed finding keeps its citation
         per_node = dict(
             (
@@ -676,3 +773,100 @@ async def test_non_transient_not_retried(env: dict[str, Any]) -> None:
             )
         )
     assert attempts == ["failed"]
+
+
+async def _section_claims(env: dict[str, Any], run_id: uuid.UUID) -> dict[str, list[str]]:
+    async with env["sessions"]() as session:
+        rows = (
+            await session.execute(
+                select(Claim.section_key, Claim.text)
+                .join(Report, Report.id == Claim.report_id)
+                .where(Report.run_id == run_id, Claim.kind == "factual")
+            )
+        ).all()
+    out: dict[str, list[str]] = {}
+    for key, body in rows:
+        out.setdefault(key, []).append(body)
+    return out
+
+
+async def _executions(env: dict[str, Any], run_id: uuid.UUID, node: str) -> int:
+    return len(await _branches(env, run_id, node))
+
+
+async def test_injected_gap_triggers_exactly_one_targeted_search(env: dict[str, Any]) -> None:
+    search = FixedSearch(env["tag"], domain_per_query=True, thin="rooftop solar aspect 3")
+    llm = ScriptedLlm(n_sq=5, invent=False, relevant_only=True)
+    run_id, outcome, _ = await _run(env, llm, mode="standard", search=search)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert await _executions(env, run_id, "targeted_search") == 1
+    gap_branches = [d for d in await _branches(env, run_id, "search_subquestion") if d["gap_loop"]]
+    assert len(gap_branches) == 1  # only the thin sub-question is searched again
+    async with env["sessions"]() as session:
+        sq3 = await session.scalar(
+            select(SubQuestionRow).where(
+                SubQuestionRow.run_id == run_id, SubQuestionRow.sq_key == "sq3"
+            )
+        )
+        assert sq3 is not None
+        assert sq3.queries == ["rooftop solar aspect 3", "rooftop solar aspect 3 data"]
+        assert sq3.coverage != "gap"  # the new pages closed the gap
+
+
+async def test_quick_never_runs_targeted_search(env: dict[str, Any]) -> None:
+    search = FixedSearch(env["tag"], domain_per_query=True, thin="rooftop solar aspect 3")
+    llm = ScriptedLlm(invent=False, relevant_only=True)
+    run_id, outcome, _ = await _run(env, llm, search=search)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert await _executions(env, run_id, "targeted_search") == 0
+    async with env["sessions"]() as session:
+        report = await session.scalar(select(Report).where(Report.run_id == run_id))
+        assert report is not None
+        assert "Evidence was thin for the question" in report.markdown
+
+
+async def test_writing_issue_triggers_revision_of_only_that_section(env: dict[str, Any]) -> None:
+    search = FixedSearch(env["tag"], domain_per_query=True)
+    llm = ScriptedLlm(invent=False, unsupported_in=frozenset({"challenges"}))
+    run_id, outcome, _ = await _run(env, llm, search=search)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert llm.revised == [["challenges"]]
+    claims = await _section_claims(env, run_id)
+    assert not any("Wind turbines" in t for t in claims["challenges"])  # revised away
+    assert claims["key_findings"]  # untouched sections keep their claims
+
+
+async def test_unresolved_claims_disclosed_with_warnings_status(env: dict[str, Any]) -> None:
+    search = FixedSearch(env["tag"], domain_per_query=True)
+    llm = ScriptedLlm(invent=False, unsupported_in=frozenset({"challenges"}), reviser_fixes=False)
+    run_id, outcome, _ = await _run(env, llm, search=search)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert len(llm.revised) == 1  # quick: one write loop, then it is final
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        assert run.status == "completed_with_warnings"
+        assert "claims_unsupported_removed" in {w["code"] for w in run.warnings}
+        report = await session.scalar(select(Report).where(Report.run_id == run_id))
+        assert report is not None
+        body, _, limitations = report.markdown.partition("## Limitations & Unresolved Claims")
+        assert "Wind turbines" not in body
+        assert "Removed from Challenges because the cited evidence did not support it" in (
+            limitations
+        )
+
+
+async def test_loop_caps_respected(env: dict[str, Any]) -> None:
+    # deep: at most 2 search loops and 2 write loops, even when neither fixes anything
+    search = FixedSearch(env["tag"], domain_per_query=True, thin=r".*aspect 3.*")
+    llm = ScriptedLlm(
+        n_sq=8,
+        invent=False,
+        unsupported_in=frozenset({"challenges"}),
+        reviser_fixes=False,
+        relevant_only=True,
+    )
+    run_id, outcome, _ = await _run(env, llm, mode="deep", search=search)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert await _executions(env, run_id, "targeted_search") == 2
+    assert len(llm.revised) == 2

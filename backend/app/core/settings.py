@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     FETCH_RESPECT_ROBOTS: bool = True
     FETCH_PER_DOMAIN_DELAY_S: float = 1.0
     FETCH_CACHE_TTL_HOURS: int = Field(default=6, ge=0)
+    NLI_MODEL: str = (
+        "cross-encoder/nli-deberta-v3-small"  # named in Methodology; served by ml-service
+    )
     ML_SERVICE_URL: str = "http://ml-service:8100"
     EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
     EMBEDDING_DIM: int = 384

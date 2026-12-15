@@ -4,3 +4,6 @@ planner.plan: v1
 extractor.findings: v1
 writer.sections: v2
 synthesizer.conflicts: v1
+verifier.claims: v1
+planner.gap_queries: v1
+writer.revise: v1

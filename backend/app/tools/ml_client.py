@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field, ValidationError
 EMBED_BATCH_SIZE = 64
 NLI_BATCH_SIZE = 32
 READY_TIMEOUT_S = 5.0
+# a CPU worst case is 45-77 s per batch of 32 pairs on 2 threads (measured, Phase 4)
+NLI_TIMEOUT_S = 120.0
 _ERROR_BODY_CHARS = 200
 
 
@@ -84,10 +86,14 @@ class MlServiceClient:
             return False
         return response.status_code == 200
 
-    async def _post[T: BaseModel](self, path: str, payload: object, model: type[T]) -> T:
+    async def _post[T: BaseModel](
+        self, path: str, payload: object, model: type[T], timeout_s: float | None = None
+    ) -> T:
         url = f"{self._base_url}{path}"
         try:
-            response = await self._http.post(url, json=payload, timeout=self._timeout_s)
+            response = await self._http.post(
+                url, json=payload, timeout=timeout_s or self._timeout_s
+            )
         except httpx.HTTPError as exc:
             raise MlServiceError(f"POST {url} failed: {exc!r}") from exc
         if response.status_code != 200:
@@ -111,7 +117,7 @@ class MlServiceClient:
 
     async def _nli_batch(self, batch: list[tuple[str, str]]) -> list[NliScores]:
         payload = {"pairs": [{"premise": p, "hypothesis": h} for p, h in batch]}
-        body = await self._post("/nli", payload, _NliResponse)
+        body = await self._post("/nli", payload, _NliResponse, timeout_s=NLI_TIMEOUT_S)
         if len(body.results) != len(batch):
             raise MlServiceError(
                 f"POST {self._base_url}/nli returned {len(body.results)} results "

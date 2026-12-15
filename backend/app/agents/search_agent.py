@@ -48,10 +48,10 @@ async def load_sub_questions(deps: GraphDeps, run_id: str) -> list[SubQuestion]:
 
 
 async def _candidates(
-    deps: GraphDeps, sq: SubQuestion, failures: Counter[str]
+    deps: GraphDeps, sq: SubQuestion, failures: Counter[str], queries: list[str] | None = None
 ) -> list[tuple[str, SearchHit]]:
     hits: list[SearchHit] = []
-    for query in sq.queries:
+    for query in queries or sq.queries:
         found, failed = await search_all(deps.providers, query, HITS_PER_PROVIDER)
         hits += found
         failures.update(f"{provider}:{reason}" for provider, reason in failed)
@@ -203,7 +203,7 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
     if sq is None:
         raise LookupError(f"sub-question {sq_id} missing; plan_research writes it first")
     failures: Counter[str] = Counter()
-    candidates = await _candidates(deps, sq, failures)
+    candidates = await _candidates(deps, sq, failures, state.get("queries"))
     order = candidates[: state["page_budget"]]
 
     existing = await _existing_sources(deps, [c for c, _ in order])
@@ -248,6 +248,7 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
         "candidates_by_sq": {str(sq_id): [str(s) for s in stored]},
         "warnings": warnings,
         "_details": {
+            "gap_loop": bool(state.get("queries")),
             "candidates": len(order),
             "reused": len(existing),
             "sources": len(stored),

@@ -189,6 +189,7 @@ async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
             await session.commit()
     return {
         "finding_ids": kept,
+        "extracted_chunk_ids": [c.split("#", 1)[0] for c in state["chunk_ids"]],
         "warnings": warnings,
         "_details": details | {"findings": len(kept), "dropped": dict(dropped)},
     }

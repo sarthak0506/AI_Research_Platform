@@ -14,6 +14,7 @@ from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import RunAborted, set_run_status
+from app.workflows.routing import recursion_limit
 
 log = structlog.get_logger(__name__)
 
@@ -55,7 +56,10 @@ class ResearchJobHandler:
             job.run_id, "status", {"status": "running", "attempt": job.deliveries}
         )
 
-        config = {"configurable": {"thread_id": job.run_id}}
+        config = {
+            "configurable": {"thread_id": job.run_id},
+            "recursion_limit": recursion_limit(self.deps, run.mode),
+        }
         snapshot = await self.graph.aget_state(config)
         if snapshot.next:
             graph_input = None  # resume after the last completed node

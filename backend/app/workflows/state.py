@@ -39,6 +39,8 @@ class ResearchState(TypedDict):
     selected_source_ids: NotRequired[list[str]]
     chunk_ids_by_sq: NotRequired[dict[str, list[str]]]
     extraction_batches: NotRequired[list[dict[str, Any]]]  # [{"sq_id", "chunk_ids"}], packed
+    extracted_chunk_ids: NotRequired[Annotated[list[str], merge_ids]]  # never extracted twice
+    gap_queries: NotRequired[dict[str, list[str]]]  # targeted_search: sq_id -> new queries
     finding_ids: NotRequired[Annotated[list[str], merge_ids]]
     digest: NotRequired[dict[str, Any]]  # synthesize: representatives, conflicts, coverage, gaps
     draft: NotRequired[dict[str, Any]]
@@ -49,6 +51,7 @@ class ResearchState(TypedDict):
     # Branch payloads (``Send``): set only in a branch's own input, never merged into the run state
     sq_id: NotRequired[str]
     page_budget: NotRequired[int]
+    queries: NotRequired[list[str]]  # a gap-loop branch searches only its new queries
     chunk_ids: NotRequired[list[str]]
     # Later phases fill these (spec §6.3); None until then.
     evaluation: NotRequired[dict[str, Any] | None]
