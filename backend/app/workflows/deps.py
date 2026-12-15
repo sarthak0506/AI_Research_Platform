@@ -11,6 +11,7 @@ from app.core.settings import Settings
 from app.llm.client import LlmClient
 from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
+from app.research.credibility import CredibilityConfig
 from app.tools.fetch import SafeFetcher
 from app.tools.ml_client import MlServiceClient
 from app.tools.search.base import SearchProvider
@@ -28,6 +29,7 @@ class GraphDeps:
     ml: MlServiceClient
     events: RunEventStream
     modes: dict[str, RunLimits]
+    credibility: CredibilityConfig
     fetch_concurrency: int = 4
     extras: dict[str, Any] = field(default_factory=dict)
 

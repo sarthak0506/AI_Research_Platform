@@ -26,6 +26,7 @@ class Caps(_Frozen):
 
 class RunLimits(_Frozen):
     sub_questions: int
+    chunks_per_sub_question: int = 5
     sources: SourceLimits
     max_pages_fetched: int
     tokens: Caps

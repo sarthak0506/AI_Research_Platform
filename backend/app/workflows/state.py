@@ -38,10 +38,12 @@ class ResearchState(TypedDict):
     source_ids: NotRequired[Annotated[list[str], merge_ids]]
     selected_source_ids: NotRequired[list[str]]
     chunk_ids_by_sq: NotRequired[dict[str, list[str]]]
+    extraction_batches: NotRequired[list[dict[str, Any]]]  # [{"sq_id", "chunk_ids"}], packed
     finding_ids: NotRequired[Annotated[list[str], merge_ids]]
     draft: NotRequired[dict[str, Any]]
     verification: NotRequired[dict[str, Any]]
     report_id: NotRequired[str]
+    loops: NotRequired[dict[str, int]]  # {"search": n, "write": m}: verify loops taken (§6.5)
     warnings: NotRequired[Annotated[list[dict[str, Any]], operator.add]]
     # Branch payloads (``Send``): set only in a branch's own input, never merged into the run state
     sq_id: NotRequired[str]

@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     # Research pipeline (Phase 3)
     PIPELINE_VERSION: str = "1"
     RESEARCH_MODES_PATH: str = "/app/config/research_modes.yaml"
+    CREDIBILITY_PATH: str = "/app/config/credibility.yaml"
     RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)
     USER_DAILY_RESEARCH_QUOTA: int = Field(default=10, gt=0)
     USER_DAILY_TOKEN_QUOTA: int = Field(default=300_000, gt=0)

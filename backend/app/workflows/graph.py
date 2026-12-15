@@ -112,11 +112,11 @@ def fan_out_search(state: ResearchState, deps: GraphDeps) -> list[Send]:
 
 
 def fan_out_summarize(state: ResearchState) -> list[Send] | str:
-    """One extraction branch per sub-question that has selected chunks."""
+    """One extraction branch per packed batch (each fits the extractor's input budget)."""
     sends = [
-        Send("summarize", _base(state) | {"sq_id": sq, "chunk_ids": ids})
-        for sq, ids in state.get("chunk_ids_by_sq", {}).items()
-        if ids
+        Send("summarize", _base(state) | {"sq_id": b["sq_id"], "chunk_ids": b["chunk_ids"]})
+        for b in state.get("extraction_batches", [])
+        if b["chunk_ids"]
     ]
     return sends or "write_report"
 

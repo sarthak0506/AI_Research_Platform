@@ -83,6 +83,11 @@ def _pieces(chunk: ChunkRef, budget: PackBudget, max_chars: int) -> Iterator[Chu
         start, part = end, part + 1
 
 
+def split_chunk(chunk: ChunkRef, budget: PackBudget) -> list[ChunkRef]:
+    """The pieces ``pack_batches`` makes of one chunk (itself if it fits), ids ``<id>#p<n>``."""
+    return list(_pieces(chunk, budget, _max_chars(budget)))
+
+
 def pack_batches(
     chunks: Sequence[ChunkRef], budget: PackBudget, top_k: int | None = None
 ) -> list[list[ChunkRef]]:

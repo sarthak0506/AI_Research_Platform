@@ -274,6 +274,7 @@ services:
       QUOTA_FALLBACK_2_TPM: ${QUOTA_FALLBACK_2_TPM}
       SEARXNG_URL: ${SEARXNG_URL}
       TZ: ${TZ}
+      CREDIBILITY_PATH: /app/config/credibility.yaml
       RESEARCH_MODES_PATH: /app/config/research_modes.yaml
       PIPELINE_VERSION: ${PIPELINE_VERSION}
       SEARCH_PROVIDER: ${SEARCH_PROVIDER}

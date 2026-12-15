@@ -3,6 +3,7 @@ version: 1
 modes:
   quick:
     sub_questions: 3
+    chunks_per_sub_question: 5         # top chunks per sub-question sent to extraction (packed into batches)
     sources: { initial_cap: 6, extra_for_gaps: 0 }
     max_pages_fetched: 12
     loops: { verify_to_search: 0, verify_to_writer: 1 }
@@ -13,6 +14,7 @@ modes:
     wall_clock_limit_s: 300
   standard:
     sub_questions: 5
+    chunks_per_sub_question: 8         # top chunks per sub-question sent to extraction (packed into batches)
     sources: { initial_cap: 12, extra_for_gaps: 2 }
     max_pages_fetched: 30
     loops: { verify_to_search: 1, verify_to_writer: 2 }
@@ -23,6 +25,7 @@ modes:
     wall_clock_limit_s: 900
   deep:
     sub_questions: 8
+    chunks_per_sub_question: 10         # top chunks per sub-question sent to extraction (packed into batches)
     sources: { initial_cap: 24, extra_for_gaps: 4 }
     max_pages_fetched: 60
     loops: { verify_to_search: 2, verify_to_writer: 2 }

@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import RunSource, Source, SourceChunk, SubQuestion
+from app.research.credibility import SourceMeta, score_credibility
 from app.tools.extract import chunk_text, extract_text
 from app.tools.fetch import FetchRefused
 from app.tools.ml_client import MlServiceError
@@ -31,6 +32,9 @@ log = structlog.get_logger(__name__)
 HITS_PER_PROVIDER = 5
 MAX_CHUNKS_PER_SOURCE = 40
 MIN_ABSTRACT_CHARS = 200
+# extract.py page quality below this reads as a listing/SEO page, not an article (builder's call:
+# little prose and no metadata; an API abstract has no page quality and is never a listing)
+LISTING_QUALITY = 0.35
 
 
 async def load_sub_questions(deps: GraphDeps, run_id: str) -> list[SubQuestion]:
@@ -101,6 +105,20 @@ async def _store(
         "extraction_quality": meta.get("quality"),
         "metadata": {"provider": hit.provider, "text_from": meta.get("text_from", "page")},
     }
+    values["credibility_score"] = score_credibility(
+        SourceMeta(
+            domain=values["domain"],
+            source_type=hit.source_type,
+            published_at=values["published_at"],
+            citation_count=hit.citation_count,
+            has_author=bool(values["authors"]),
+            has_date=bool(values["published_at"]),
+            text_chars=len(text),
+            is_listing=meta.get("quality") is not None and meta["quality"] < LISTING_QUALITY,
+        ),
+        deps.credibility,
+        datetime.now(UTC),
+    )
     async with deps.sessions() as session:
         source_id: uuid.UUID = (
             await session.execute(
@@ -108,7 +126,11 @@ async def _store(
                 .values(values)
                 .on_conflict_do_update(
                     index_elements=[Source.canonical_url],
-                    set_={"fetched_at": values["fetched_at"], "http_status": values["http_status"]},
+                    set_={
+                        "fetched_at": values["fetched_at"],
+                        "http_status": values["http_status"],
+                        "credibility_score": values["credibility_score"],
+                    },
                 )
                 .returning(Source.id)
             )

@@ -8,6 +8,7 @@ chunking, storage, ranking, quote validation, verification, citations and checkp
 import hashlib
 import json
 import math
+import os
 import re
 import uuid
 from collections import Counter
@@ -32,10 +33,12 @@ from app.db.models import (
     User,
 )
 from app.db.session import make_engine, make_session_factory
+from app.llm.aliases import load_llm_config
 from app.llm.client import LlmClient, LlmResult
 from app.llm.usage import current_execution_id
 from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
+from app.research.credibility import load_credibility
 from app.schemas.plan import PlanScope, ResearchPlan, SubQuestion
 from app.schemas.research import (
     DraftClaim,
@@ -79,6 +82,9 @@ class ScriptedLlm:
         self.fail_writer_once = fail_writer_once
         self.n_sq, self.same_queries = n_sq, same_queries
         self.on_call = on_call  # e.g. records llm_calls rows so budgets see usage
+        # the real model config: extraction batches are packed against its limits
+        self.config = load_llm_config(CONFIG_DIR / "llm.yaml", os.environ)
+        self.overrides: dict[str, Any] = {}
 
     async def complete(
         self, alias: str, messages: list[dict[str, str]], schema: type[Any], *, ctx: Any
@@ -319,6 +325,7 @@ async def _run(
         ml=cast(Any, embedder or HashEmbedder()),
         events=RunEventStream(env["valkey"]),
         modes=load_modes(str(CONFIG_DIR / "research_modes.yaml")),
+        credibility=load_credibility(CONFIG_DIR / "credibility.yaml"),
     )
     async with open_checkpointer(env["settings"]) as saver:
         handler = ResearchJobHandler(deps, build_graph(deps, saver), max_deliveries=3)

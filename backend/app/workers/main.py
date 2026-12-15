@@ -17,6 +17,7 @@ from app.llm.factory import build_llm_client
 from app.llm.usage import UsageRecorder
 from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
+from app.research.credibility import load_credibility
 from app.tools.fetch import FetchConfig, SafeFetcher
 from app.tools.ml_client import MlServiceClient
 from app.tools.search import PROVIDER_NAMES, build_providers
@@ -81,6 +82,7 @@ async def run() -> None:
             fetcher=SafeFetcher(fetch_config(settings), cache=valkey),
             ml=MlServiceClient(settings.ML_SERVICE_URL, ml_http),
             events=RunEventStream(valkey),
+            credibility=load_credibility(Path(settings.CREDIBILITY_PATH)),
             modes=load_modes(settings.RESEARCH_MODES_PATH),
         )
         graph = build_graph(deps, checkpointer)
