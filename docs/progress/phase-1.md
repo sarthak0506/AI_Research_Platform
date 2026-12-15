@@ -19,7 +19,8 @@ test; SSE replay test. **Status: core implemented and tested; the items under "P
 | Valkey sliding-window rate limits: register/refresh per IP, login per account | `backend/app/core/rate_limit.py` |
 | `/health/live`, `/health/ready` (database, Valkey, gateway, SearXNG) | `backend/app/api/v1/health.py` |
 | Initial admin seeding from `.env` | `backend/app/seed_admin.py` |
-| Job queue on Valkey Streams: consumer group, heartbeat (`XCLAIM`), reaper (`XAUTOCLAIM`), DLQ at 3 deliveries | `backend/app/workers/queue.py` |
+| Job queue on Valkey Streams: consumer group, heartbeat (`XCLAIM JUSTID`), reclaim (`XAUTOCLAIM`), DLQ at 3 deliveries | `backend/app/workers/queue.py` |
+| Worker runtime: reclaim-before-read, heartbeat task, ACK on every outcome incl. `awaiting_input` | `backend/app/workers/research_worker.py` |
 | Run events `run:{id}:events` (capped, 24 h TTL after end), SSE format, `Last-Event-ID` replay | `backend/app/observability/events.py` |
 | API image (non-root, pinned base) + `migrate` one-shot job + `api` service; `tests` runner image | `backend/Dockerfile`, `docker-compose.yml` |
 
@@ -31,13 +32,13 @@ test; SSE replay test. **Status: core implemented and tested; the items under "P
 | `make typecheck` | mypy strict: no issues (30 files) |
 | `make lint` | all hooks pass |
 | `make smoke` | 26 passed. New: health; OpenAPI routes; register/login/me; problem+json; refresh rotation + **reuse detection kills the family**; logout revokes; **RBAC matrix** (anonymous 401 / user 403 / admin 200); lockout after 5 failures; per-account login rate limit (11th attempt → 429) |
-| `make integration` | 5 passed against real Valkey: enqueue/claim/ack; **crashed worker's job reclaimed** (delivery 2); heartbeat prevents reclaim; **DLQ when delivery count reaches 3**; **event replay after `Last-Event-ID`** |
+| `make integration` | 11 passed against real Valkey: enqueue/claim/ack; heartbeat prevents reclaim and does not count as a delivery; **a real worker process is SIGKILLed mid-job and a second worker completes it (delivery 2)**; every outcome incl. `awaiting_input` is ACKed; **a handler crashing 3 times ends in the DLQ**; job streams have no TTL; **event replay after `Last-Event-ID`** |
 | CI rehearsal (fresh clone, fresh volumes) | 25 passed (smoke without internet/live) |
 
 ## Pending (not built yet)
 
-- **Worker process** (`app/workers/research_worker.py`, `reaper.py`): a long-running loop that uses `JobQueue`.
-  It has nothing to execute until the research graph exists (Phase 3), so it is wired then.
+- **`worker` Compose service** and its `python -m` entry point: the runtime is built and tested, but it has no
+  production handler until the research graph exists (Phase 3). The DLQ → run `failed` hook comes with it.
 - **`research_runs` table, `POST /research`, `GET /research/{id}/events` (SSE endpoint)**: depend on the pipeline
   (Phase 3). The event stream and replay logic they will use are done and tested.
 - Auth extras from §18.1: change-password, personal API keys, preferences, data export, account deletion, admin
@@ -48,6 +49,11 @@ test; SSE replay test. **Status: core implemented and tested; the items under "P
   the limiter working). Wait a minute between repeated runs.
 
 ## Notes / decisions made while building
+
+- Bug found and fixed: a plain `XCLAIM` heartbeat increments the delivery count, so a long job would be
+  dead-lettered after a single crash. The heartbeat now uses `JUSTID`, and a test pins it.
+- Name differences from the phase plan are listed in `docs/superpowers/plans/2026-12-15-phases-1-11.md`,
+  section "Reconciliation with code built on 2026-12-15".
 
 - Login accepts any stored email string (not `EmailStr`), so a seeded admin on a `.local` domain can log in;
   registration still validates email format.
