@@ -94,7 +94,13 @@ export function useStartResearch() {
                 body,
                 headers: { "Idempotency-Key": idempotencyKey },
             }),
-        onSuccess: () => client.invalidateQueries({ queryKey: keys.runs }),
+        onSuccess: async () => {
+            // the new run is in the history and is now the most recent topic
+            await Promise.all([
+                client.invalidateQueries({ queryKey: keys.runs }),
+                client.invalidateQueries({ queryKey: keys.recent }),
+            ]);
+        },
     });
 }
 

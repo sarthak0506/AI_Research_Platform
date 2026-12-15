@@ -32,7 +32,7 @@ export function ScoreCard({ evaluation }: { evaluation: Evaluation }) {
                 <span className="text-3xl font-semibold tabular-nums">
                     {evaluation.overall_score === null ? "—" : Math.round(evaluation.overall_score)}
                 </span>
-                <span className="text-sm text-slate-500">/ 100</span>
+                <span className="text-sm text-slate-600 dark:text-slate-400">/ 100</span>
                 {evaluation.band && (
                     <Badge tone={BAND_TONE[evaluation.band] ?? "neutral"}>{evaluation.band}</Badge>
                 )}

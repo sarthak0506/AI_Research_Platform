@@ -38,7 +38,9 @@ export function Memory() {
                                     {q.topic}
                                 </Link>
                                 <Badge>{q.mode}</Badge>
-                                <span className="text-xs text-slate-500">{formatDate(q.at)}</span>
+                                <span className="text-xs text-slate-600 dark:text-slate-400">
+                                    {formatDate(q.at)}
+                                </span>
                             </li>
                         ))}
                     </ul>

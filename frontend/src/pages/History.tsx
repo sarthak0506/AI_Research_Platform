@@ -105,7 +105,7 @@ export function History() {
                                     {run.cache_hit && (
                                         <Badge tone="info">From your earlier report</Badge>
                                     )}
-                                    <span className="text-xs text-slate-500">
+                                    <span className="text-xs text-slate-600 dark:text-slate-400">
                                         {formatDate(run.created_at)}
                                     </span>
                                     <span className="ml-auto flex gap-2">

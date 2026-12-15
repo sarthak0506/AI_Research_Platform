@@ -32,7 +32,7 @@ export function AgentPipeline({ nodes }: { nodes: Record<string, NodeState> }) {
                         <span>{label}</span>
                         <span className="sr-only">: {state.status}</span>
                         {state.started > 1 && (
-                            <span className="text-xs text-slate-500">
+                            <span className="text-xs text-slate-600 dark:text-slate-400">
                                 {state.completed}/{state.started}
                             </span>
                         )}

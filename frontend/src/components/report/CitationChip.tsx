@@ -76,7 +76,7 @@ export function CitationChip({
                             ) : (
                                 <span className="font-medium">{source.title || source.domain}</span>
                             )}
-                            <span className="block text-xs text-slate-500">
+                            <span className="block text-xs text-slate-600 dark:text-slate-400">
                                 {source.publisher || source.domain}
                                 {source.published_at ? ` · ${source.published_at}` : ""}
                             </span>

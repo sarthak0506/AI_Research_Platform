@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 
-import { currentTheme, setTheme, type Theme } from "@/app/theme";
+import { setTheme, useTheme, type Theme } from "@/app/theme";
 import { Button } from "@/components/ui";
 import { useAuth } from "@/services/auth";
 
@@ -13,16 +12,13 @@ const NAV = [
 ];
 
 export function ThemeToggle() {
-    const [theme, setLocal] = useState<Theme>(currentTheme);
+    const theme = useTheme();
     const next: Theme = theme === "dark" ? "light" : "dark";
     return (
         <Button
             variant="ghost"
             aria-label={`Switch to ${next} theme`}
-            onClick={() => {
-                setTheme(next);
-                setLocal(next);
-            }}
+            onClick={() => setTheme(next)}
         >
             {theme === "dark" ? "Light theme" : "Dark theme"}
         </Button>

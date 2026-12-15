@@ -158,11 +158,14 @@ export function RunView() {
                         <ol
                             className="flex max-h-96 flex-col gap-1 overflow-y-auto text-sm"
                             aria-live="polite"
+                            aria-label="Activity"
+                            // a scrolling list must be reachable by keyboard to scroll it
+                            tabIndex={0}
                         >
                             {events.map((e) => (
                                 <li key={e.id} className="flex gap-2">
                                     <time
-                                        className="shrink-0 text-xs tabular-nums text-slate-500"
+                                        className="shrink-0 text-xs tabular-nums text-slate-600 dark:text-slate-400"
                                         dateTime={e.ts}
                                     >
                                         {new Date(e.ts).toLocaleTimeString()}
@@ -196,7 +199,7 @@ export function RunView() {
                                 ) : (
                                     <span>{s.title || s.domain}</span>
                                 )}
-                                <span className="text-xs text-slate-500">
+                                <span className="text-xs text-slate-600 dark:text-slate-400">
                                     {s.domain} · {s.source_type}
                                     {s.published_at ? ` · ${s.published_at}` : ""}
                                 </span>

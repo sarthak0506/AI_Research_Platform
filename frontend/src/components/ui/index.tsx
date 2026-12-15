@@ -7,7 +7,7 @@ import { ApiError } from "@/services/api";
 
 const VARIANTS = {
     primary:
-        "bg-sky-700 text-white hover:bg-sky-800 disabled:bg-slate-400 dark:bg-sky-600 dark:hover:bg-sky-500",
+        "bg-sky-700 text-white hover:bg-sky-800 disabled:bg-slate-400 dark:bg-sky-700 dark:hover:bg-sky-600",
     secondary:
         "border border-slate-300 bg-white text-slate-900 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800",
     danger: "bg-red-700 text-white hover:bg-red-800 disabled:bg-slate-400",
