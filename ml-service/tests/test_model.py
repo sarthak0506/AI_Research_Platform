@@ -1,17 +1,17 @@
 """The real embedding model through the real app (fastembed, ONNX Runtime on CPU).
 
-Tests marked `model` download bge-small-en-v1.5 (~70 MB) once into MODEL_CACHE_DIR, or
-~/.cache/researchos-ml when it is unset. Skip them with `-m "not model"`.
+Tests marked `model` use the session's `real_client`, which loads every default model (the NLI
+model too); they download them once into MODEL_CACHE_DIR, or ~/.cache/researchos-ml when it is
+unset (bge-small-en-v1.5 ~70 MB, nli-deberta-v3-small ~580 MB). Skip them with `-m "not model"`.
 """
 
 import math
-import os
-from collections.abc import Iterator
+import time
 from pathlib import Path
 
 import pytest
 from app.main import create_app
-from app.settings import Settings
+from app.settings import DEFAULT_NLI_MODEL, Settings
 from fastapi.testclient import TestClient
 
 from tests.conftest import wait_for_status
@@ -19,21 +19,8 @@ from tests.conftest import wait_for_status
 MODEL = "BAAI/bge-small-en-v1.5"
 
 
-def model_cache_dir() -> str:
-    return os.environ.get("MODEL_CACHE_DIR") or str(Path.home() / ".cache" / "researchos-ml")
-
-
 def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b, strict=True))  # the vectors are unit length
-
-
-@pytest.fixture(scope="module")
-def real_client() -> Iterator[TestClient]:
-    settings = Settings(embedding_model=MODEL, model_cache_dir=model_cache_dir(), threads=2)
-    with TestClient(create_app(settings)) as client:
-        response = wait_for_status(client, "ok", timeout_s=600)
-        assert response.status_code == 200, response.json()
-        yield client
 
 
 @pytest.mark.model
@@ -50,7 +37,7 @@ def test_embed_returns_384_dim_unit_vectors(real_client: TestClient) -> None:
         assert math.isclose(math.sqrt(sum(x * x for x in vector)), 1.0, abs_tol=1e-5)
     assert real_client.get("/health/ready").json() == {
         "status": "ok",
-        "models": {"embedding": MODEL},
+        "models": {"embedding": MODEL, "nli": DEFAULT_NLI_MODEL},
     }
 
 
@@ -75,13 +62,22 @@ def test_same_text_same_vector_across_batches(real_client: TestClient) -> None:
 
 
 def test_offline_without_cached_model_stays_503_with_reason(tmp_path: Path) -> None:
-    # Real loader, empty cache, MODELS_OFFLINE=1: must not download, must say why it is not ready.
+    # Real loaders, empty cache, MODELS_OFFLINE=1: must not download, must say why it is not ready.
     settings = Settings(embedding_model=MODEL, model_cache_dir=str(tmp_path), models_offline=True)
     with TestClient(create_app(settings)) as client:
-        response = wait_for_status(client, "failed", timeout_s=60)
+        deadline = time.monotonic() + 60
+        while True:  # "failed" as soon as one model fails; wait for both
+            response = wait_for_status(client, "failed", timeout_s=60)
+            reason = response.json()["reason"]
+            if reason.count("failed to load") == 2 or time.monotonic() > deadline:
+                break
+            time.sleep(0.02)
         assert response.status_code == 503
-        reason = response.json()["reason"]
-        assert "MODELS_OFFLINE=1" in reason
-        assert str(tmp_path) in reason
+        assert f"embedding model {MODEL} failed to load" in reason
+        assert f"nli model {DEFAULT_NLI_MODEL} failed to load" in reason
+        assert reason.count("MODELS_OFFLINE=1") == 2
+        assert reason.count(str(tmp_path)) == 2
         assert client.post("/embed", json={"texts": ["x"]}).status_code == 503
+        pair = {"premise": "a", "hypothesis": "b"}
+        assert client.post("/nli", json={"pairs": [pair]}).status_code == 503
     assert not any(path.suffix == ".onnx" for path in tmp_path.rglob("*")), "it downloaded"

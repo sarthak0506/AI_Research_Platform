@@ -1,13 +1,16 @@
 [project]
 name = "researchos-ml-service"
 version = "0.1.0"
-description = "ResearchOS local model service (embeddings; NLI, PII and injection models in later phases)"
+description = "ResearchOS local model service (embeddings, NLI; PII and injection models in later phases)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.168.1",
     "fastembed>=0.10.0",
+    "huggingface-hub>=2.7.0",
     "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
     "pydantic>=2.14.4",
+    "tokenizers>=0.23.3",
     "uvicorn>=0.57.0",
 ]
 
@@ -26,10 +29,14 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers"
 markers = [
-    "model: loads the real embedding model (downloads it once into MODEL_CACHE_DIR, ~70 MB)",
+    "model: loads the real models (downloads them once into MODEL_CACHE_DIR: embedding ~70 MB, NLI ~580 MB)",
 ]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 files = ["app"]
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime"]  # ships no type information
+ignore_missing_imports = true

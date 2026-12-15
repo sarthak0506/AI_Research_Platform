@@ -1,7 +1,13 @@
 """ml-service settings, read from the environment once at startup.
 
 - `EMBEDDING_MODEL` (default `BAAI/bge-small-en-v1.5`): fastembed model id served by `/embed`.
-- `MODEL_CACHE_DIR` (default `/models`): fastembed `cache_dir` (the `hf-cache` volume).
+- `NLI_MODEL` (default `cross-encoder/nli-deberta-v3-small`): Hugging Face repo served by `/nli`.
+  It must hold an ONNX export at `onnx/model.onnx`, a `tokenizer.json` and a `config.json` whose
+  `id2label` names exactly entailment, contradiction and neutral.
+- `NLI_MODEL_REVISION` (default: `DEFAULT_NLI_REVISION` when `NLI_MODEL` is the default, else
+  the repo's default branch): the commit (or branch or tag) of `NLI_MODEL` to download and load.
+- `MODEL_CACHE_DIR` (default `/models`): Hugging Face cache directory for every model (the
+  `hf-cache` volume).
 - `MODELS_OFFLINE` (default `0`): `1` never downloads; a model missing from the cache keeps
   `/health/ready` at 503 with the reason.
 - `OMP_NUM_THREADS` (default: all usable CPUs): onnxruntime intra-op threads per model session.
@@ -16,6 +22,9 @@ from dataclasses import dataclass
 
 DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_MODEL_CACHE_DIR = "/models"
+DEFAULT_NLI_MODEL = "cross-encoder/nli-deberta-v3-small"
+DEFAULT_NLI_REVISION = "fa2804872c3b4bd748f38c0185cc85775361e735"  # pragma: allowlist secret
+"""Pinned commit of `DEFAULT_NLI_MODEL`: the head of `main` on 2025-04-15, with its ONNX exports."""
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"", "0", "false", "no", "off"}
@@ -49,13 +58,20 @@ class Settings:
     model_cache_dir: str = DEFAULT_MODEL_CACHE_DIR
     models_offline: bool = False
     threads: int | None = None
+    nli_model: str = DEFAULT_NLI_MODEL
+    nli_revision: str | None = DEFAULT_NLI_REVISION
+    """None means the repo's default branch. Pass it whenever `nli_model` is not the default."""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
         source = os.environ if env is None else env
+        nli_model = source.get("NLI_MODEL", "").strip() or DEFAULT_NLI_MODEL
+        pinned = DEFAULT_NLI_REVISION if nli_model == DEFAULT_NLI_MODEL else None
         return cls(
             embedding_model=source.get("EMBEDDING_MODEL", "").strip() or DEFAULT_EMBEDDING_MODEL,
             model_cache_dir=source.get("MODEL_CACHE_DIR", "").strip() or DEFAULT_MODEL_CACHE_DIR,
             models_offline=_parse_bool("MODELS_OFFLINE", source.get("MODELS_OFFLINE", "")),
             threads=_parse_threads("OMP_NUM_THREADS", source.get("OMP_NUM_THREADS", "")),
+            nli_model=nli_model,
+            nli_revision=source.get("NLI_MODEL_REVISION", "").strip() or pinned,
         )
