@@ -185,11 +185,20 @@ services:
       PII_ACTION: ${PII_ACTION:-mask}
       USER_DAILY_RESEARCH_QUOTA: ${USER_DAILY_RESEARCH_QUOTA}
       USER_DAILY_TOKEN_QUOTA: ${USER_DAILY_TOKEN_QUOTA}
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+      - --proxy-headers
+      # client IPs (per-IP rate limits) come from X-Forwarded-For only when the UI proxy sent it
+      - --forwarded-allow-ips=${FRONTEND_PROXY_IP:-10.231.240.10}
     ports:
       - "127.0.0.1:${API_PORT}:8000"
     volumes:
       - exports:/data/exports   # generated PDF/DOCX downloads; safe to delete (re-rendered on demand)
-    networks: [backend, edge]
+    networks: [backend, edge, web]
     depends_on:
       migrate: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
@@ -347,6 +356,26 @@ services:
       start_period: 20s
     stop_grace_period: 30s
 
+  frontend:
+    <<: *restart
+    build: { context: frontend, target: runtime }
+    image: researchos-frontend:dev
+    profiles: ["core", "full"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT}:8080"
+    networks:
+      web:
+        ipv4_address: ${FRONTEND_PROXY_IP:-10.231.240.10}
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   tests:
     build: { context: ., dockerfile: backend/Dockerfile, target: test }
     image: researchos-api-test:dev
@@ -390,6 +419,10 @@ networks:
     internal: true
   egress: {}
   edge: {}
+  web:   # the UI proxy and the API only; fixed addresses so the API can trust the proxy
+    ipam:
+      config:
+        - subnet: ${WEB_SUBNET:-10.231.240.0/28}
 
 volumes:
   pg-data: {}

@@ -33,7 +33,9 @@ def test_images_are_pinned_by_digest(repo_root: Path) -> None:
     assert unpinned == []
 
 
-@pytest.mark.parametrize("dockerfile", ["backend/Dockerfile", "ml-service/Dockerfile"])
+@pytest.mark.parametrize(
+    "dockerfile", ["backend/Dockerfile", "ml-service/Dockerfile", "frontend/Dockerfile"]
+)
 def test_dockerfile_base_images_are_pinned(repo_root: Path, dockerfile: str) -> None:
     stages: set[str] = set()
     for line in (repo_root / dockerfile).read_text().splitlines():
@@ -99,3 +101,20 @@ def test_ml_service_is_offline_and_internal(repo_root: Path) -> None:
     assert ml["environment"]["MODELS_OFFLINE"] == "1"
     assert ml["environment"]["HF_HUB_OFFLINE"] == "1"
     assert "hf-cache:/models:ro" in ml["volumes"]
+
+
+def test_frontend_port_binds_localhost(repo_root: Path) -> None:
+    """The UI is published on 127.0.0.1 only, runs read-only, and reaches nothing but the API."""
+    frontend = _services(repo_root)["frontend"]
+    assert frontend["ports"] == ["127.0.0.1:${FRONTEND_PORT}:8080"]
+    assert set(frontend["networks"]) == {"web"}
+    assert frontend["read_only"] is True
+
+
+def test_api_trusts_forwarded_ip_only_from_the_ui_proxy(repo_root: Path) -> None:
+    services = _services(repo_root)
+    command = services["api"]["command"]
+    proxy_ip = services["frontend"]["networks"]["web"]["ipv4_address"]
+    assert "--proxy-headers" in command
+    assert f"--forwarded-allow-ips={proxy_ip}" in command
+    assert "*" not in proxy_ip

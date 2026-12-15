@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+/* Dark mode follows the `dark` class on <html> (set from the saved choice or the system). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+    :focus-visible {
+        outline: 2px solid var(--color-sky-500);
+        outline-offset: 2px;
+    }
+}

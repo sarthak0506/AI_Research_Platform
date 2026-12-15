@@ -4,13 +4,13 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
-.PHONY: acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: web-deps openapi acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
 
-setup: secrets sync hooks ## First-time setup: .env with generated secrets, Python deps, git hooks
+setup: secrets sync hooks web-deps ## First-time setup: .env with generated secrets, Python and UI deps, git hooks
 
 secrets: ## Create .env from .env.example and fill __GENERATE__ values (idempotent)
 	python3 scripts/envfile.py generate
@@ -21,15 +21,24 @@ env-check: ## Check .env against .env.example
 sync: ## Install backend dependencies from the lockfile
 	uv sync --project backend --locked
 
+web-deps: ## Install frontend dependencies from the lockfile
+	cd frontend && npm ci --no-audit --no-fund
+
+openapi: ## Regenerate frontend/openapi.json and the UI's TypeScript types from the API
+	cd backend && PYTHONPATH=. uv run python ../scripts/export_openapi.py
+	cd frontend && npm run gen:types
+
 hooks: ## Install pre-commit git hooks
 	uv run --project backend pre-commit install
 
-lint: ## Lint and format checks, secret scan, workflow lint (stage new files first)
+lint: ## Lint and format checks, secret scan, workflow lint, eslint + prettier (stage new files first)
 	uv run --project backend pre-commit run --all-files
+	cd frontend && npm run lint && npm run format:check
 	@if [ -d .github/workflows ]; then docker run --rm -v "$$PWD:/repo" -w /repo $(ACTIONLINT_IMAGE) -color; fi
 
-typecheck: ## mypy (strict) on backend/app and scripts
+typecheck: ## mypy (strict) on backend/app and scripts; tsc on the UI
 	cd backend && uv run mypy
+	cd frontend && npm run typecheck
 
 ml-test: ## ml-service type check and tests (downloads the ~70 MB embedding and ~570 MB NLI models once)
 	cd ml-service && uv run mypy && uv run pytest -q
@@ -37,8 +46,9 @@ ml-test: ## ml-service type check and tests (downloads the ~70 MB embedding and 
 research: ## Start one live Quick research run via the API, e.g. make research TOPIC="..." (uses LLM quota)
 	python3 scripts/research_run.py $(if $(TOPIC),"$(TOPIC)")
 
-test: ## Unit and repo-consistency tests (no Docker needed)
+test: ## Unit and repo-consistency tests, and the UI's Vitest suite (no Docker needed)
 	cd backend && uv run pytest
+	cd frontend && npm test
 
 up: env-check ## Start the core stack and wait until healthy
 	$(COMPOSE) up -d --build --wait
