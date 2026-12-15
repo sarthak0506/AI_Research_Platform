@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
-from app.api.deps import CurrentUser, SessionDep, SettingsDep, ValkeyDep
+from app.api.deps import CurrentUser, GuardrailsDep, SessionDep, SettingsDep, ValkeyDep
 from app.core.errors import ApiError
 from app.db.models import AgentExecution, Report, ResearchRun, RunSource, Source, User
 from app.observability.events import RunEventStream, format_sse
@@ -134,11 +134,20 @@ async def start_research(
     session: SessionDep,
     valkey: ValkeyDep,
     settings: SettingsDep,
+    guardrails: GuardrailsDep,
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> ResearchCreated:
+    """Start a run. The topic passes the input rails first: a blocked topic is a 422 and creates
+    no run; personal identifiers in it are stored masked (e.g. `<IN_PAN>`)."""
     trace_id = getattr(request.state, "trace_id", None)
     run, _created = await ResearchService(session, valkey, settings).create_run(
-        user, body.topic, body.mode, idempotency_key, trace_id, body.require_plan_approval
+        user,
+        body.topic,
+        body.mode,
+        idempotency_key,
+        trace_id,
+        body.require_plan_approval,
+        guardrails=guardrails,
     )
     return ResearchCreated(
         run_id=run.id, status=run.status, events_url=f"/api/v1/research/{run.id}/events"

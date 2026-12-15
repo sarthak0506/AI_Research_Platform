@@ -5,6 +5,9 @@ returns the vectors in input order. Texts over 2000 characters are truncated by 
 `nli` sends at most `NLI_BATCH_SIZE` (32) (premise, hypothesis) pairs per call and returns their
 entailment, contradiction and neutral probabilities in input order; the service truncates each
 pair to the model's 512 tokens, premise first.
+`classify_injection` returns P(prompt injection) per text and `mask_pii` the texts with contact
+and identity numbers replaced by `<ENTITY>`; both send at most `GUARD_BATCH_SIZE` (32) texts per
+call, each cut by the service to 16 000 characters.
 Any non-200 answer, transport error or malformed body raises `MlServiceError`.
 """
 
@@ -18,6 +21,9 @@ NLI_BATCH_SIZE = 32
 READY_TIMEOUT_S = 5.0
 # a CPU worst case is 45-77 s per batch of 32 pairs on 2 threads (measured, Phase 4)
 NLI_TIMEOUT_S = 120.0
+GUARD_BATCH_SIZE = 32
+# DeBERTa-base on CPU: 0.2-0.4 s per 512-token window, up to 8 windows per text
+GUARD_TIMEOUT_S = 120.0
 _ERROR_BODY_CHARS = 200
 
 
@@ -51,6 +57,34 @@ class _NliResponse(BaseModel):
     model: str
 
 
+class _InjectionResponse(BaseModel):
+    scores: list[float]
+    model: str
+
+
+class _PiiEntity(BaseModel):
+    entity: str
+    start: int
+    end: int
+    score: float
+
+
+class _PiiResult(BaseModel):
+    masked: str
+    entities: list[_PiiEntity]
+
+
+class _PiiResponse(BaseModel):
+    results: list[_PiiResult]
+    model: str
+
+
+@dataclass(frozen=True)
+class PiiMasked:
+    masked: str
+    entities: list[str]  # entity types masked, in text order, e.g. ["IN_PAN"]
+
+
 class MlServiceClient:
     def __init__(self, base_url: str, http: httpx.AsyncClient, timeout_s: float = 60) -> None:
         self._base_url = base_url.rstrip("/")
@@ -75,6 +109,31 @@ class MlServiceClient:
             batch = pairs[start : start + NLI_BATCH_SIZE]
             scores.extend(await self._nli_batch(batch))
         return scores
+
+    async def classify_injection(self, texts: list[str]) -> list[float]:
+        """P(prompt injection) per text, in order (the highest over the text's windows)."""
+        scores: list[float] = []
+        for start in range(0, len(texts), GUARD_BATCH_SIZE):
+            batch = texts[start : start + GUARD_BATCH_SIZE]
+            body = await self._post(
+                "/injection/classify", {"texts": batch}, _InjectionResponse, GUARD_TIMEOUT_S
+            )
+            self._check_count("/injection/classify", len(body.scores), len(batch))
+            scores.extend(min(max(s, 0.0), 1.0) for s in body.scores)
+        return scores
+
+    async def mask_pii(self, texts: list[str]) -> list[PiiMasked]:
+        out: list[PiiMasked] = []
+        for start in range(0, len(texts), GUARD_BATCH_SIZE):
+            batch = texts[start : start + GUARD_BATCH_SIZE]
+            body = await self._post("/pii/mask", {"texts": batch}, _PiiResponse, GUARD_TIMEOUT_S)
+            self._check_count("/pii/mask", len(body.results), len(batch))
+            out.extend(PiiMasked(r.masked, [e.entity for e in r.entities]) for r in body.results)
+        return out
+
+    def _check_count(self, path: str, got: int, sent: int) -> None:
+        if got != sent:
+            raise MlServiceError(f"POST {self._base_url}{path} returned {got} results for {sent}")
 
     async def ready(self) -> bool:
         """True when ml-service answers 200 on /health/ready (all models loaded)."""

@@ -4,11 +4,13 @@ version = "0.1.0"
 description = "ResearchOS local model service (embeddings, NLI; PII and injection models in later phases)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "en-core-web-sm",
     "fastapi>=0.168.1",
     "fastembed>=0.10.0",
     "huggingface-hub>=2.7.0",
-    "numpy>=2.5.5",
+    "numpy>=2.4.0",
     "onnxruntime>=1.32.0",
+    "presidio-analyzer==2.2.366",
     "pydantic>=2.14.4",
     "tokenizers>=0.23.3",
     "uvicorn>=0.57.0",
@@ -16,6 +18,9 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [dependency-groups]
 dev = [
@@ -38,5 +43,5 @@ strict = true
 files = ["app"]
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime"]  # ships no type information
+module = ["onnxruntime", "presidio_analyzer", "presidio_analyzer.*", "spacy", "spacy.*"]  # untyped
 ignore_missing_imports = true

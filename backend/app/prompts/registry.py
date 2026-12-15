@@ -14,6 +14,8 @@ import yaml
 from jinja2 import StrictUndefined, meta
 from jinja2.sandbox import SandboxedEnvironment
 
+from app.guardrails.spotlight import neutralize_delimiters
+
 PROMPTS_ROOT = Path(__file__).parent
 
 
@@ -31,6 +33,8 @@ class PromptRegistry:
         self.env = SandboxedEnvironment(
             undefined=StrictUndefined, autoescape=False, keep_trailing_newline=False
         )
+        # `{{ text | untrusted }}`: web text cannot close the prompt's delimiter tags
+        self.env.filters["untrusted"] = neutralize_delimiters
         with (root / "registry.yaml").open() as fh:
             self.active: dict[str, str] = yaml.safe_load(fh) or {}
 

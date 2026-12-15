@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import Finding, Source, SourceChunk, SubQuestion
+from app.guardrails.signatures import match_signatures
 from app.llm.aliases import resolve_alias
 from app.llm.client import CallContext, NodeError
 from app.llm.packing import ChunkRef, PackBudget, pack_budget, split_chunk
@@ -77,16 +78,31 @@ def _check(finding: ExtractedFinding, chunk_text: str) -> tuple[float, str | Non
     return score, None
 
 
+def is_flagged(deps: GraphDeps, injection_score: float | None, text: str) -> bool:
+    """An excerpt the extractor gets with ``flagged="true"``: the injection classifier scored it
+    at or above ``RETRIEVED_FLAG_THRESHOLD``, or it matches a known injection pattern."""
+    scored = (
+        injection_score is not None and injection_score >= deps.settings.RETRIEVED_FLAG_THRESHOLD
+    )
+    return scored or bool(match_signatures(text))
+
+
 async def _load_batch(
     deps: GraphDeps, chunk_ids: list[str]
-) -> list[tuple[str, uuid.UUID, uuid.UUID, str, str]]:
-    """(ref text id, chunk id, source id, domain, text) in batch order; ``<id>#p<n>`` is a piece
-    of an oversized chunk, cut exactly as the packer cut it."""
+) -> list[tuple[str, uuid.UUID, uuid.UUID, str, str, bool]]:
+    """(ref text id, chunk id, source id, domain, text, flagged) in batch order; ``<id>#p<n>``
+    is a piece of an oversized chunk, cut exactly as the packer cut it."""
     base = [uuid.UUID(c.split("#", 1)[0]) for c in chunk_ids]
     async with deps.sessions() as session:
         rows = (
             await session.execute(
-                select(SourceChunk.id, SourceChunk.text, SourceChunk.source_id, Source.domain)
+                select(
+                    SourceChunk.id,
+                    SourceChunk.text,
+                    SourceChunk.source_id,
+                    SourceChunk.injection_score,
+                    Source.domain,
+                )
                 .join(Source, Source.id == SourceChunk.source_id)
                 .where(SourceChunk.id.in_(base))
             )
@@ -102,7 +118,8 @@ async def _load_batch(
         if budget is not None and "#" in cid:
             pieces = {p.chunk_id: p.text for p in split_chunk(ChunkRef(str(bid), text, 0), budget)}
             text = pieces.get(cid, text)
-        out.append((cid, row.id, row.source_id, row.domain, text))
+        flagged = is_flagged(deps, row.injection_score, text)
+        out.append((cid, row.id, row.source_id, row.domain, text, flagged))
     return out
 
 
@@ -124,7 +141,10 @@ async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
         {
             "sub_question": sq.question,
             "max_findings": MAX_FINDINGS_PER_CALL,
-            "chunks": [{"ref": ref, "source": it[3], "text": it[4]} for ref, it in refs.items()],
+            "chunks": [
+                {"ref": ref, "source": it[3], "text": it[4], "flagged": it[5]}
+                for ref, it in refs.items()
+            ],
         },
     )
     budget = await load_budget(deps, state["run_id"], state["mode"])
@@ -158,7 +178,7 @@ async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
         if item is None:
             dropped["unknown_chunk"] += 1
             continue
-        _, chunk_id, source_id, _, text = item
+        _, chunk_id, source_id, _, text, _ = item
         score, problem = await asyncio.to_thread(_check, finding, text)
         if problem:
             dropped[problem] += 1

@@ -89,3 +89,48 @@ class NliResult(BaseModel):
 class NliResponse(BaseModel):
     results: list[NliResult] = Field(description="One result per input pair, in input order.")
     model: str = Field(description="NLI model id, e.g. cross-encoder/nli-deberta-v3-small.")
+
+
+MAX_GUARD_TEXTS = 32
+"""Most texts in one `/injection/classify` or `/pii/mask` request; more is a 422."""
+
+MAX_GUARD_TEXT_CHARS = 16_000
+"""Each text is cut to its first 16 000 characters (about 4 000 tokens): the classifier reads a
+text as up to 8 overlapping 512-token windows, and callers send chunks, not whole pages."""
+
+
+class GuardTextsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    texts: list[str] = Field(
+        min_length=1,
+        max_length=MAX_GUARD_TEXTS,
+        description=(
+            f"1 to {MAX_GUARD_TEXTS} texts (more, or none, is a 422). Each is cut to its first "
+            f"{MAX_GUARD_TEXT_CHARS} characters."
+        ),
+    )
+
+
+class InjectionResponse(BaseModel):
+    scores: list[float] = Field(
+        description="P(prompt injection) per text, in order: the highest over its windows."
+    )
+    model: str
+
+
+class PiiEntity(BaseModel):
+    entity: str = Field(description="Presidio entity type, e.g. IN_PAN, EMAIL_ADDRESS.")
+    start: int
+    end: int
+    score: float
+
+
+class PiiResult(BaseModel):
+    masked: str = Field(description="The text with each span replaced by <ENTITY>.")
+    entities: list[PiiEntity] = Field(description="Masked spans, in text order, no overlaps.")
+
+
+class PiiResponse(BaseModel):
+    results: list[PiiResult]
+    model: str

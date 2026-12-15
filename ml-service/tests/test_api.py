@@ -8,6 +8,7 @@ from app.settings import DEFAULT_EMBEDDING_MODEL, DEFAULT_NLI_MODEL
 from tests.conftest import (
     FAKE_DIM,
     FAKE_MODEL,
+    GUARD_MODELS,
     FakeEmbedder,
     FakeNliModel,
     LoaderGate,
@@ -30,7 +31,7 @@ def test_ready_503_before_load(
         assert response.status_code == 503
         assert response.json() == {
             "status": "loading",
-            "models": {},
+            "models": GUARD_MODELS,
             "reason": (
                 f"embedding model {DEFAULT_EMBEDDING_MODEL} is loading; "
                 f"nli model {DEFAULT_NLI_MODEL} is loading"
@@ -43,7 +44,11 @@ def test_ready_503_before_load(
         assert response.status_code == 200
         assert response.json() == {
             "status": "ok",
-            "models": {"embedding": DEFAULT_EMBEDDING_MODEL, "nli": DEFAULT_NLI_MODEL},
+            "models": {
+                "embedding": DEFAULT_EMBEDDING_MODEL,
+                "nli": DEFAULT_NLI_MODEL,
+                **GUARD_MODELS,
+            },
         }
 
 

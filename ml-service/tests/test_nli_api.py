@@ -11,6 +11,7 @@ from app.settings import DEFAULT_EMBEDDING_MODEL, DEFAULT_NLI_MODEL
 
 from tests.conftest import (
     FAKE_NLI_MODEL,
+    GUARD_MODELS,
     FakeEmbedder,
     FakeNliModel,
     LoaderGate,
@@ -32,7 +33,7 @@ def test_ready_only_when_both_models_load(
         assert response.status_code == 503
         assert response.json() == {
             "status": "loading",
-            "models": {"embedding": DEFAULT_EMBEDDING_MODEL},
+            "models": {"embedding": DEFAULT_EMBEDDING_MODEL, **GUARD_MODELS},
             "reason": f"nli model {DEFAULT_NLI_MODEL} is loading",
         }
         # The loaded embedding model serves while the NLI model is still loading.
@@ -44,6 +45,7 @@ def test_ready_only_when_both_models_load(
         assert response.json()["models"] == {
             "embedding": DEFAULT_EMBEDDING_MODEL,
             "nli": DEFAULT_NLI_MODEL,
+            **GUARD_MODELS,
         }
 
 
@@ -66,7 +68,7 @@ def test_nli_503_when_load_failed(gate: LoaderGate[FakeEmbedder]) -> None:
     with serve(gate, failing) as client:
         response = wait_for_status(client, "failed")
         assert response.status_code == 503
-        assert response.json()["models"] == {"embedding": DEFAULT_EMBEDDING_MODEL}
+        assert response.json()["models"] == {"embedding": DEFAULT_EMBEDDING_MODEL, **GUARD_MODELS}
         assert "no onnx/model.onnx" in response.json()["reason"]
         nli = client.post("/nli", json={"pairs": _pairs(1)})
         assert nli.status_code == 503

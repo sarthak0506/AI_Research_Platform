@@ -4,6 +4,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
+import httpx
 import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,9 +15,15 @@ from app.core.logging import configure_logging
 from app.core.settings import Settings, get_settings
 from app.core.valkey import make_valkey
 from app.db.session import make_engine, make_session_factory
+from app.guardrails import GuardrailProvider
+from app.guardrails.providers import get_guardrail_provider
+from app.tools.ml_client import MlServiceClient
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, guardrails: GuardrailProvider | None = None
+) -> FastAPI:
+    """The API app; `guardrails` replaces the provider built from settings (tests)."""
     settings = settings or get_settings()
     settings.require("JWT_SECRET", "POSTGRES_APP_PASSWORD", "VALKEY_PASSWORD")
     configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
@@ -26,7 +33,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = make_engine(settings)
         app.state.session_factory = make_session_factory(engine)
         app.state.valkey = make_valkey(settings)
+        http = httpx.AsyncClient()
+        ml = MlServiceClient(settings.ML_SERVICE_URL, http)
+        app.state.guardrails = guardrails or get_guardrail_provider(settings, ml)
         yield
+        await http.aclose()
         await app.state.valkey.aclose()
         await engine.dispose()
 

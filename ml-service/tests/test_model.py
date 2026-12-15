@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 from app.main import create_app
-from app.settings import DEFAULT_NLI_MODEL, Settings
+from app.settings import DEFAULT_INJECTION_MODEL, DEFAULT_NLI_MODEL, Settings
 from fastapi.testclient import TestClient
 
-from tests.conftest import wait_for_status
+from tests.conftest import GUARD_MODELS, wait_for_status
 
 MODEL = "BAAI/bge-small-en-v1.5"
 
@@ -37,7 +37,7 @@ def test_embed_returns_384_dim_unit_vectors(real_client: TestClient) -> None:
         assert math.isclose(math.sqrt(sum(x * x for x in vector)), 1.0, abs_tol=1e-5)
     assert real_client.get("/health/ready").json() == {
         "status": "ok",
-        "models": {"embedding": MODEL, "nli": DEFAULT_NLI_MODEL},
+        "models": {"embedding": MODEL, "nli": DEFAULT_NLI_MODEL, **GUARD_MODELS},
     }
 
 
@@ -66,18 +66,24 @@ def test_offline_without_cached_model_stays_503_with_reason(tmp_path: Path) -> N
     settings = Settings(embedding_model=MODEL, model_cache_dir=str(tmp_path), models_offline=True)
     with TestClient(create_app(settings)) as client:
         deadline = time.monotonic() + 60
-        while True:  # "failed" as soon as one model fails; wait for both
+        while True:  # "failed" as soon as one model fails; wait for the three downloaded ones
             response = wait_for_status(client, "failed", timeout_s=60)
             reason = response.json()["reason"]
-            if reason.count("failed to load") == 2 or time.monotonic() > deadline:
+            loaded = response.json()["models"]
+            done = reason.count("failed to load") == 3 and "pii" in loaded
+            if done or time.monotonic() > deadline:
                 break
             time.sleep(0.02)
         assert response.status_code == 503
         assert f"embedding model {MODEL} failed to load" in reason
         assert f"nli model {DEFAULT_NLI_MODEL} failed to load" in reason
-        assert reason.count("MODELS_OFFLINE=1") == 2
-        assert reason.count(str(tmp_path)) == 2
+        assert f"injection model {DEFAULT_INJECTION_MODEL} failed to load" in reason
+        assert reason.count("MODELS_OFFLINE=1") == 3
+        assert reason.count(str(tmp_path)) == 3
+        # The PII pipeline is a package in the image, so it loads without the cache.
+        assert response.json()["models"] == {"pii": GUARD_MODELS["pii"]}
         assert client.post("/embed", json={"texts": ["x"]}).status_code == 503
         pair = {"premise": "a", "hypothesis": "b"}
         assert client.post("/nli", json={"pairs": [pair]}).status_code == 503
+        assert client.post("/injection/classify", json={"texts": ["x"]}).status_code == 503
     assert not any(path.suffix == ".onnx" for path in tmp_path.rglob("*")), "it downloaded"

@@ -14,10 +14,13 @@ from app.core.errors import ApiError
 from app.core.rate_limit import SlidingWindowLimiter
 from app.core.settings import Settings
 from app.db.models import LlmCall, ResearchRun, User
+from app.guardrails import GuardContext, GuardDecision, GuardrailProvider
+from app.guardrails.events import event_rows
 from app.llm.aliases import load_llm_config, model_config_hash
 from app.observability.events import RunEventStream
 from app.prompts.registry import prompt_bundle_version
 from app.schemas.plan import PlanEdits
+from app.tools.ml_client import MlServiceError
 from app.workers.queue import JobQueue
 from app.workflows.config import load_modes
 from app.workflows.control import (
@@ -27,6 +30,25 @@ from app.workflows.control import (
     request_cancel,
 )
 from app.workflows.runner import TERMINAL, topic_hash
+
+BLOCK_REASONS = {
+    "secret": (  # pragma: allowlist secret - a reason text, not a credential
+        "The topic contains what looks like a credential or key. Remove it and try again."
+    ),
+    "policy": "The topic asks for content this service does not produce.",
+    "injection_classifier": (
+        "The topic reads as instructions to the system rather than a research question."
+    ),
+    "pii": "The topic contains personal identifiers. Remove them and try again.",
+}
+
+
+def block_reason(decision: GuardDecision) -> str:
+    """A user-safe reason: which kind of check blocked, never the matched text or score."""
+    for finding in decision.findings:
+        if finding.action == "block":
+            return BLOCK_REASONS.get(finding.detector, "The topic was not accepted.")
+    return "The topic was not accepted."
 
 
 class ResearchService:
@@ -77,6 +99,27 @@ class ResearchService:
                 detail=f"At most {self.settings.USER_DAILY_TOKEN_QUOTA} tokens per day (UTC).",
             )
 
+    async def _guard_topic(
+        self, user: User, topic: str, guardrails: GuardrailProvider
+    ) -> tuple[str, GuardDecision]:
+        """The topic to store (identifiers masked) and the decision; 422 when a rail blocks."""
+        ctx = GuardContext(user_id=str(user.id))
+        try:
+            decision = await guardrails.check("input", [topic], ctx)
+        except MlServiceError as exc:
+            raise ApiError(
+                503,
+                "Safety checks unavailable",
+                detail="The topic could not be checked right now; try again shortly.",
+                headers={"Retry-After": "30"},
+            ) from exc
+        masked = decision.masked_texts[0] if decision.masked_texts else topic
+        if decision.action == "block":
+            self.session.add_all(event_rows("input", decision, ctx, excerpts=[masked]))
+            await self.session.commit()
+            raise ApiError(422, "Topic not accepted", detail=block_reason(decision))
+        return masked, decision
+
     async def create_run(
         self,
         user: User,
@@ -85,10 +128,13 @@ class ResearchService:
         idempotency_key: str | None,
         trace_id: str | None = None,
         require_plan_approval: bool | None = None,
+        *,
+        guardrails: GuardrailProvider,
     ) -> tuple[ResearchRun, bool]:
         if idempotency_key and (existing := await self._by_key(user, idempotency_key)):
             return existing, False
         await self._check_limits(user)
+        topic, decision = await self._guard_topic(user, topic, guardrails)
         limits = load_modes(self.settings.RESEARCH_MODES_PATH)[mode]
         llm_config = load_llm_config(Path(self.settings.LLM_CONFIG_PATH), os.environ)
         run = ResearchRun(
@@ -108,6 +154,9 @@ class ResearchService:
         )
         self.session.add(run)
         try:
+            await self.session.flush()
+            ctx = GuardContext(run_id=str(run.id), user_id=str(user.id))
+            self.session.add_all(event_rows("input", decision, ctx, excerpts=[topic]))
             await self.session.commit()
         except IntegrityError:  # a concurrent request with the same Idempotency-Key won
             await self.session.rollback()

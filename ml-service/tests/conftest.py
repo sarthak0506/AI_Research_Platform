@@ -8,12 +8,17 @@ from pathlib import Path
 import httpx
 import pytest
 from app.main import create_app
-from app.settings import Settings
+from app.pii import PiiSpan
+from app.settings import DEFAULT_INJECTION_MODEL, DEFAULT_PII_SPACY_MODEL, Settings
 from fastapi.testclient import TestClient
 
 FAKE_MODEL = "test/fake-embedder"
 FAKE_DIM = 8
 FAKE_NLI_MODEL = "test/fake-nli"
+FAKE_INJECTION_MODEL = "test/fake-injection"
+FAKE_PII_MODEL = "presidio+test"
+GUARD_MODELS = {"injection": DEFAULT_INJECTION_MODEL, "pii": f"presidio+{DEFAULT_PII_SPACY_MODEL}"}
+"""What /health/ready lists for the injection and PII slots with default settings."""
 
 
 class FakeEmbedder:
@@ -48,6 +53,40 @@ class FakeNliModel:
         return [[0.0, float(len(p)), float(len(h))] for p, h in pairs]
 
 
+class FakeInjectionModel:
+    """0.95 for a text that says "ignore previous", else 0.05; records what it was asked."""
+
+    model_name = FAKE_INJECTION_MODEL
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def scores(self, texts: list[str]) -> list[float]:
+        self.calls.append(list(texts))
+        return [0.95 if "ignore previous" in t.lower() else 0.05 for t in texts]
+
+
+class FakePiiModel:
+    """Marks each `PAN:<10 chars>` value as IN_PAN, plus an overlapping weaker PHONE_NUMBER span
+    over the same value and the word before it, so the service's overlap resolution is visible."""
+
+    model_name = FAKE_PII_MODEL
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def analyze(self, text: str) -> list[PiiSpan]:
+        self.calls.append(text)
+        spans = []
+        start = text.find("PAN:")
+        while start != -1:
+            value = start + len("PAN:")
+            spans.append(PiiSpan("IN_PAN", value, value + 10, 0.85))
+            spans.append(PiiSpan("PHONE_NUMBER", start, value + 10, 0.4))
+            start = text.find("PAN:", value)
+        return spans
+
+
 class LoaderGate[T]:
     """A model loader that blocks until `release()`, so tests can observe the loading state."""
 
@@ -76,25 +115,40 @@ def wait_for_status(client: TestClient, status: str, timeout_s: float = 10) -> h
         time.sleep(0.02)
 
 
+def _loaded[T](model: T) -> LoaderGate[T]:
+    gate = LoaderGate(model)
+    gate.release()
+    return gate
+
+
 @contextmanager
 def serve(
-    gate: LoaderGate[FakeEmbedder], nli_gate: LoaderGate[FakeNliModel] | None = None
+    gate: LoaderGate[FakeEmbedder],
+    nli_gate: LoaderGate[FakeNliModel] | None = None,
+    injection_gate: LoaderGate[FakeInjectionModel] | None = None,
+    pii_gate: LoaderGate[FakePiiModel] | None = None,
 ) -> Iterator[TestClient]:
-    """Run the app with the gated fake loaders; without `nli_gate` the NLI fake loads at once.
+    """Run the app with the gated fake loaders; a model without a gate loads at once.
 
     The gates are released before the client shuts down: the event loop waits for the loader
     threads on exit, so a still-blocked loader would stall the test.
     """
-    if nli_gate is None:
-        nli_gate = LoaderGate(FakeNliModel())
-        nli_gate.release()
-    app = create_app(Settings(), embedder_loader=gate, nli_loader=nli_gate)
+    nli_gate = nli_gate or _loaded(FakeNliModel())
+    injection_gate = injection_gate or _loaded(FakeInjectionModel())
+    pii_gate = pii_gate or _loaded(FakePiiModel())
+    app = create_app(
+        Settings(),
+        embedder_loader=gate,
+        nli_loader=nli_gate,
+        injection_loader=injection_gate,
+        pii_loader=pii_gate,
+    )
     with TestClient(app) as client:
         try:
             yield client
         finally:
-            gate.release()
-            nli_gate.release()
+            for each in (gate, nli_gate, injection_gate, pii_gate):
+                each.release()
 
 
 @pytest.fixture
@@ -113,7 +167,7 @@ def model_cache_dir() -> str:
 
 @pytest.fixture(scope="session")
 def real_client() -> Iterator[TestClient]:
-    """The app with the real default models (both loaded once per test session)."""
+    """The app with the real default models (all loaded once per test session)."""
     settings = Settings(model_cache_dir=model_cache_dir(), threads=2)
     with TestClient(create_app(settings)) as client:
         response = wait_for_status(client, "ok", timeout_s=600)

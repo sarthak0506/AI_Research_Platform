@@ -81,6 +81,13 @@ class Settings(BaseSettings):
     ML_SERVICE_URL: str = "http://ml-service:8100"
     EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
     EMBEDDING_DIM: int = 384
+    # guardrails (ADR-0004); thresholds are P(injection) from ml-service's classifier
+    GUARDRAILS_PROVIDER: Literal["local", "bedrock", "composite"] = "local"
+    INJECTION_BLOCK_THRESHOLD: float = Field(default=0.90, gt=0, le=1)
+    INJECTION_FLAG_THRESHOLD: float = Field(default=0.60, gt=0, le=1)
+    RETRIEVED_QUARANTINE_THRESHOLD: float = Field(default=0.90, gt=0, le=1)
+    RETRIEVED_FLAG_THRESHOLD: float = Field(default=0.60, gt=0, le=1)
+    PII_ACTION: Literal["mask", "block"] = "mask"
 
     @property
     def search_providers(self) -> list[str]:

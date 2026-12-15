@@ -1,4 +1,5 @@
 from app.db.models.base import Base
+from app.db.models.guardrail import GuardrailEvent
 from app.db.models.llm import LlmCall
 from app.db.models.research import (
     AgentExecution,
@@ -19,6 +20,7 @@ __all__ = [
     "Base",
     "Claim",
     "Finding",
+    "GuardrailEvent",
     "LlmCall",
     "RefreshToken",
     "Report",

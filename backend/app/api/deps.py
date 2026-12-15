@@ -14,6 +14,7 @@ from app.core.security import InvalidTokenError, decode_access_token
 from app.core.settings import Settings
 from app.db.models import User
 from app.db.repositories.users import UserRepository
+from app.guardrails import GuardrailProvider
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -36,6 +37,14 @@ def get_valkey(request: Request) -> Valkey:
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 ValkeyDep = Annotated[Valkey, Depends(get_valkey)]
+
+
+def get_guardrails(request: Request) -> GuardrailProvider:
+    provider: GuardrailProvider = request.app.state.guardrails
+    return provider
+
+
+GuardrailsDep = Annotated[GuardrailProvider, Depends(get_guardrails)]
 
 
 def client_ip(request: Request) -> str:
