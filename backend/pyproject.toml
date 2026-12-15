@@ -45,7 +45,7 @@ markers = [
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "../scripts"]
+files = ["app", "evals", "../scripts"]
 
 [dependency-groups]
 dev = [

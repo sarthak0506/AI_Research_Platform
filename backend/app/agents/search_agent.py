@@ -225,8 +225,11 @@ async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str,
         async with deps.sessions() as session:
             await session.execute(
                 insert(RunSource)
-                .values(
-                    [{"run_id": run_id, "source_id": s, "sub_question_id": sq_id} for s in stored]
+                .values(  # key order: parallel branches that share sources cannot deadlock
+                    [
+                        {"run_id": run_id, "source_id": s, "sub_question_id": sq_id}
+                        for s in sorted(stored)
+                    ]
                 )
                 .on_conflict_do_nothing()
             )

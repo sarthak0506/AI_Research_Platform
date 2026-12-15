@@ -184,8 +184,16 @@ async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
         )
         kept.append(str(finding_id))
     if values:
+        # Parallel batches can extract the same quote from a chunk two sub-questions share: the
+        # same finding id. Rows go in id order so concurrent inserts lock keys in one order and
+        # one waits for the other, instead of deadlocking (seen in the integration suite).
+        unique = {v["id"]: v for v in values}
         async with deps.sessions() as session:
-            await session.execute(insert(Finding).values(values).on_conflict_do_nothing())
+            await session.execute(
+                insert(Finding)
+                .values(sorted(unique.values(), key=lambda v: v["id"]))
+                .on_conflict_do_nothing()
+            )
             await session.commit()
     return {
         "finding_ids": kept,

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
-.PHONY: help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: acceptance help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
@@ -60,6 +60,9 @@ smoke: ## Smoke tests against the running stack (no Groq calls)
 
 integration: ## Integration tests inside the Compose network (queue, events) against real services
 	$(COMPOSE) --profile core --profile test run --rm --build tests
+
+acceptance: ## Live acceptance runs through the API (uses LLM quota; resumable), e.g. make acceptance MODE=standard TOPICS=a,b,c
+	cd backend && uv run python -m evals.runner --mode $(or $(MODE),standard) --topics $(or $(TOPICS),india-genai-employment,india-ev-two-wheelers,rooftop-solar-kenya) --check acceptance
 
 llm-check: ## One real planner call through the gateway (needs LLM_API_KEY), e.g. make llm-check TOPIC="..." VIA=fallback_2
 	$(COMPOSE) run --rm --no-deps api python -m app.llm.check $(if $(VIA),--via $(VIA)) $(TOPIC)

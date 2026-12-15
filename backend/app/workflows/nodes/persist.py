@@ -145,6 +145,16 @@ async def persist(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
         else "the writer did not produce this section"
     )
     draft = assemble(state["run_id"], draft, deterministic, reason)
+    claims = verification.get("claims", {})
+    # run-level checks, stored with the report (evaluation reads them; spec §17)
+    draft["verification"] = {
+        "factual_claims": verification.get("factual_claims", len(claims)),
+        "supported_claims": sum(1 for c in claims.values() if c["verdict"] == "supported"),
+        "support_rate": verification.get("support_rate"),
+        "removed_claims": len(removed),
+        "issue_types": verification.get("issue_types", []),
+        "nli_model": deps.settings.NLI_MODEL,
+    }
     async with deps.sessions() as session:
         finding_source = {
             str(f): str(s)
