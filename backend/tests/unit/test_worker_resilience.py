@@ -57,12 +57,13 @@ def test_valkey_socket_timeout_exceeds_blocking_reads() -> None:
     assert SOCKET_TIMEOUT_S * 1000 > 5_000  # worker claim block
 
 
-def test_graph_node_order_is_the_p3_pipeline() -> None:
+def test_graph_nodes_are_the_pipeline() -> None:
     assert [n for n, _, _ in NODES] == [
         "plan_research",
         "search_subquestion",
         "rank_and_select",
         "summarize",
+        "synthesize",
         "write_report",
         "verify",
         "persist",

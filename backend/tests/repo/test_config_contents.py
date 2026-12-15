@@ -102,3 +102,11 @@ def test_research_modes_match_spec(repo_root: Path, mode: str, expected: tuple[A
         m["wall_clock_limit_s"],
     )
     assert actual == expected
+
+
+def test_env_example_has_no_inline_comment_after_an_empty_value() -> None:
+    """Docker Compose reads ``KEY=   # note`` as the value "# note" (seen 2026-12-15: the comment
+    went out as the OpenAlex key and as an NLI model revision). Comments go on their own line."""
+    text = (Path(__file__).resolve().parents[3] / ".env.example").read_text(encoding="utf-8")
+    bad = re.findall(r"^([A-Z0-9_]+)=[ \t]+#", text, re.M)
+    assert bad == []
