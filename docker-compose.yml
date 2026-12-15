@@ -53,6 +53,50 @@ services:
       timeout: 5s
       retries: 10
 
+  searxng:
+    <<: *restart
+    image: searxng/searxng:2026.12.12-24d2ed53d@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+    profiles: ["core", "full"]
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET}
+      SEARXNG_BASE_URL: http://searxng:8080/
+    volumes:
+      - ./infrastructure/searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - searxng-cache:/var/cache/searxng
+    networks: [backend, egress]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  gateway:
+    <<: *restart
+    image: maximhq/bifrost:v2.9.1@sha256:f258ac001ad64e708be5b477f1648683cc1edc6dbe693aa48195a0526caa7fac
+    profiles: ["core", "full"]
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY}
+      GATEWAY_ADMIN_USERNAME: ${GATEWAY_ADMIN_USERNAME}
+      GATEWAY_ADMIN_PASSWORD: ${GATEWAY_ADMIN_PASSWORD}
+      LOG_LEVEL: info
+      LOG_STYLE: json
+    ports:
+      - "127.0.0.1:${GATEWAY_ADMIN_PORT}:8080"
+    volumes:
+      - gateway-data:/app/data
+      - ./infrastructure/gateway/bifrost/config.json:/app/data/config.json:ro
+    networks: [backend, egress]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
 networks:
   backend:
     internal: true
@@ -61,3 +105,5 @@ networks:
 volumes:
   pg-data: {}
   valkey-data: {}
+  searxng-cache: {}
+  gateway-data: {}

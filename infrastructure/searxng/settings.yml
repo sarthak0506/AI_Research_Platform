@@ -1,0 +1,21 @@
+# SearXNG for ResearchOS: internal JSON API only (not published, no rate limiter, no image proxy).
+# server.secret_key is deliberately NOT set here: it comes from SEARXNG_SECRET. If that override
+# ever fails, SearXNG refuses to start on its default key instead of running with a weak one.
+use_default_settings: true
+
+general:
+  instance_name: "ResearchOS"
+
+server:
+  limiter: false
+  image_proxy: false
+  public_instance: false
+  method: "GET"
+
+search:
+  formats:
+    - html
+    - json
+
+valkey:
+  url: false

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://www.getbifrost.ai/schema",
+  "source_of_truth": "config.json",
+  "client": {
+    "enforce_auth_on_inference": true,
+    "disable_content_logging": true,
+    "allowed_origins": [
+      "http://127.0.0.1:18080",
+      "http://localhost:18080"
+    ]
+  },
+  "config_store": {
+    "enabled": true,
+    "type": "sqlite",
+    "config": {
+      "path": "/app/data/config.db"
+    }
+  },
+  "logs_store": {
+    "enabled": true,
+    "type": "sqlite",
+    "config": {
+      "path": "/app/data/logs.db"
+    }
+  },
+  "providers": {
+    "groq": {
+      "keys": [
+        {
+          "name": "groq-primary",
+          "value": "env.GROQ_API_KEY",
+          "models": [
+            "*"
+          ],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "max_retries": 2,
+        "retry_backoff_initial": 1000,
+        "retry_backoff_max": 8000
+      }
+    }
+  },
+  "governance": {
+    "virtual_keys": [
+      {
+        "id": "vk-researchos-app",
+        "name": "researchos-app",
+        "value": "env.GATEWAY_API_KEY",
+        "is_active": true,
+        "provider_configs": [
+          {
+            "provider": "groq",
+            "weight": 1.0,
+            "allowed_models": [
+              "*"
+            ],
+            "key_ids": [
+              "*"
+            ]
+          }
+        ]
+      }
+    ],
+    "auth_config": {
+      "is_enabled": true,
+      "admin_username": "env.GATEWAY_ADMIN_USERNAME",
+      "admin_password": "env.GATEWAY_ADMIN_PASSWORD",
+      "disable_auth_on_inference": true
+    }
+  }
+}
