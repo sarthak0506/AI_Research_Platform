@@ -86,18 +86,25 @@ smoke-live: ## One real Groq call through the gateway (uses free-tier quota)
 # A second, separate stack for end-to-end tests: stub LLM gateway, fixture pages, its own ports,
 # database and network addresses (the main stack keeps running).
 E2E_PORT ?= 15273
-# Every test comes from one address, so per-IP limits are raised for this stack only.
-E2E_COMPOSE = API_PORT=18100 FRONTEND_PORT=$(E2E_PORT) GATEWAY_ADMIN_PORT=18180 \
+E2E_STATE = frontend/e2e/.state
+E2E_ADMIN_EMAIL = e2e-admin@e2e.example
+# Every test comes from one address, so per-IP limits are raised for this stack only. The stack's
+# admin gets a random password kept in the git-ignored e2e state folder (never printed).
+E2E_COMPOSE = INITIAL_ADMIN_EMAIL=$(E2E_ADMIN_EMAIL) \
+	INITIAL_ADMIN_PASSWORD="$$(cat $(E2E_STATE)/admin-password 2>/dev/null)" \
+	API_PORT=18100 FRONTEND_PORT=$(E2E_PORT) GATEWAY_ADMIN_PORT=18180 \
 	WEB_SUBNET=10.231.241.0/28 FRONTEND_PROXY_IP=10.231.241.10 \
 	RATE_LIMIT_AUTH_PER_MINUTE=1000 RATE_LIMIT_REQUESTS_PER_MINUTE=100000 \
 	RATE_LIMIT_RESEARCH_PER_HOUR=1000 \
 	docker compose -p researchos-e2e -f docker-compose.yml -f docker-compose.ci.yml --profile core
 
 e2e-up: env-check ## Start the end-to-end stack (stub LLM, fixture pages; no quota, no internet search)
+	@mkdir -p $(E2E_STATE)
+	@test -s $(E2E_STATE)/admin-password || python3 scripts/e2e_admin_password.py $(E2E_STATE)/admin-password
 	$(E2E_COMPOSE) up -d --build --wait
 
 e2e: e2e-up ## Playwright suite against the end-to-end stack; PW_CHANNEL=chrome uses the installed Chrome
-	cd frontend && E2E_BASE_URL=http://127.0.0.1:$(E2E_PORT) npx playwright test
+	cd frontend && E2E_BASE_URL=http://127.0.0.1:$(E2E_PORT) E2E_ADMIN_EMAIL=$(E2E_ADMIN_EMAIL) npx playwright test
 
 e2e-down: ## Stop the end-to-end stack and delete its data (the shared model cache is kept)
 	$(E2E_COMPOSE) down -v --remove-orphans

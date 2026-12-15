@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { lazy, Suspense } from "react";
 import { Navigate, useLocation, type RouteObject } from "react-router";
 
 import { AppShell } from "@/components/layout/AppShell";
@@ -13,14 +14,18 @@ import { RunView } from "@/pages/RunView";
 import { Settings } from "@/pages/Settings";
 import { useAuth } from "@/services/auth";
 
-/** Signed-in users only; anonymous visitors go to /login and come back afterwards. */
-export function RequireAuth({ children, role }: { children: ReactNode; role?: string }) {
+const AdminApp = lazy(() => import("@/admin/AdminApp"));
+
+/** Signed-in users only; anonymous visitors go to /login and come back afterwards. With
+ * ``roles``, anyone else goes to the research page (the server enforces roles regardless). */
+export function RequireAuth({ children, roles }: { children: ReactNode; roles?: string[] }) {
     const { state } = useAuth();
     const location = useLocation();
     if (state.status === "loading") return <Spinner label="Restoring your session" />;
     if (state.status === "anonymous")
         return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-    if (role && state.user.role !== role) return <Navigate to="/app/research/new" replace />;
+    if (roles && !roles.includes(state.user.role))
+        return <Navigate to="/app/research/new" replace />;
     return <>{children}</>;
 }
 
@@ -46,11 +51,13 @@ export const routes: RouteObject[] = [
         ],
     },
     {
-        // The admin area arrives in Phase 9; until then only the role check exists.
+        // Lazy: the admin area and its chart library are a separate bundle.
         path: "/admin/*",
         element: (
-            <RequireAuth role="admin">
-                <Navigate to="/app/research/new" replace />
+            <RequireAuth roles={["admin", "security_analyst"]}>
+                <Suspense fallback={<Spinner label="Loading the admin area" />}>
+                    <AdminApp />
+                </Suspense>
             </RequireAuth>
         ),
     },

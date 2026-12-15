@@ -56,8 +56,32 @@ export async function setTheme(page: Page, theme: "light" | "dark"): Promise<voi
  * in for itself: refresh tokens rotate on use and a replayed one revokes the session, so a saved
  * cookie cannot be shared between tests.
  */
-export async function signIn(page: Page): Promise<void> {
-    const { email, password } = seed();
+export async function signIn(
+    page: Page,
+    credentials: { email: string; password: string } = seed(),
+): Promise<void> {
+    const { email, password } = credentials;
     const res = await page.request.post("/api/v1/auth/login", { data: { email, password } });
     expect(res.ok(), `login ${res.status()}`).toBeTruthy();
+}
+
+export const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL ?? "e2e-admin@e2e.example";
+
+/** The e2e stack's admin: `make e2e-up` generates the password into the git-ignored state folder
+ * and seeds the account with it; it is never printed. */
+export function admin(): { email: string; password: string } {
+    return {
+        email: ADMIN_EMAIL,
+        password: readFileSync(`${STATE_DIR}admin-password`, "utf8").trim(),
+    };
+}
+
+/** An access token for API calls made by the test itself (not through the page). */
+export async function tokenFor(
+    request: APIRequestContext,
+    credentials: { email: string; password: string },
+): Promise<string> {
+    const res = await request.post("/api/v1/auth/login", { data: credentials });
+    expect(res.ok(), `login ${res.status()}`).toBeTruthy();
+    return ((await res.json()) as { access_token: string }).access_token;
 }

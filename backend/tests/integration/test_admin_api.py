@@ -43,6 +43,7 @@ ADMIN_GETS = [
     "/api/v1/admin/agents/performance",
     "/api/v1/admin/system/valkey",
     "/api/v1/admin/system/links",
+    "/api/v1/admin/system/health",
     "/api/v1/admin/memory/stats",
     "/api/v1/admin/cache/stats",
     "/api/v1/admin/cache/entries",

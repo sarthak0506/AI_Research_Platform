@@ -281,6 +281,18 @@ class AliasPatchIn(BaseModel):
 # --- service --------------------------------------------------------------------------------
 
 
+def _score_buckets(rows: Any) -> dict[str, int]:
+    """Every 10-point range from 0-9 to 90-100, empty ones too (a histogram shows its gaps)."""
+    counts = {int(b): int(n) for b, n in rows}
+    return {(f"{b * 10}-{b * 10 + 9}" if b < 9 else "90-100"): counts.get(b, 0) for b in range(10)}
+
+
+def _similarity_buckets(rows: Any) -> dict[str, int]:
+    """Buckets of 0.05 from 0.50 (everything lower is counted there) to 1.00, empty ones too."""
+    counts = {int(b): int(n) for b, n in rows}
+    return {f"{b / 20:.2f}": counts.get(b, 0) for b in range(10, 21)}
+
+
 def _f(value: Any) -> float:
     return float(value) if value is not None else 0.0
 
@@ -568,7 +580,7 @@ class AdminService:
             hit_ratio=lookups.get("hit", 0) / total if total else None,
             near_miss_ratio=lookups.get("near_miss", 0) / total if total else None,
             reasons={str(k): int(v) for k, v in reasons.items()},
-            similarity_histogram={f"{int(b) / 20:.2f}": int(n) for b, n in sorted(hist)},
+            similarity_histogram=_similarity_buckets(hist),
         )
 
     async def memory_stats(self) -> MemoryStatsOut:
@@ -768,10 +780,7 @@ class AdminService:
         return EvaluationsAdminOut(
             days=days,
             count=sum(int(n) for _, n in bands),
-            distribution={
-                (f"{int(b) * 10}-{int(b) * 10 + 9}" if int(b) < 9 else "90-100"): int(n)
-                for b, n in sorted(dist)
-            },
+            distribution=_score_buckets(dist),
             bands={str(b): int(n) for b, n in bands},
             daily_avg=[
                 {"day": d.date().isoformat(), "avg": round(_f(a), 1), "count": int(n)}

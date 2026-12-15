@@ -15,10 +15,9 @@ async def live() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/ready")
-async def ready(request: Request) -> JSONResponse:
-    state = request.app.state
-    checks: dict[str, Any] = {}
+async def collect_checks(state: Any) -> dict[str, str]:
+    """Readiness of every dependency the API uses: "ok" or a short error (no details)."""
+    checks: dict[str, str] = {}
     try:
         async with state.session_factory() as session:
             await session.execute(text("select 1"))
@@ -34,6 +33,7 @@ async def ready(request: Request) -> JSONResponse:
     for name, url in (
         ("gateway", gateway_health),
         ("searxng", state.settings.SEARXNG_URL + "/healthz"),
+        ("ml_service", state.settings.ML_SERVICE_URL.rstrip("/") + "/health/live"),
     ):
         try:
             async with httpx.AsyncClient(timeout=3) as client:
@@ -41,6 +41,12 @@ async def ready(request: Request) -> JSONResponse:
             checks[name] = "ok" if reply.status_code == 200 else f"http {reply.status_code}"
         except Exception as exc:
             checks[name] = f"error: {type(exc).__name__}"
+    return checks
+
+
+@router.get("/ready")
+async def ready(request: Request) -> JSONResponse:
+    checks = await collect_checks(request.app.state)
     healthy = all(value == "ok" for value in checks.values())
     return JSONResponse(
         {"status": "ok" if healthy else "degraded", "checks": checks},

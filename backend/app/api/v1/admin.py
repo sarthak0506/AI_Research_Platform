@@ -19,6 +19,7 @@ from app.api.deps import (
     client_ip,
     require_roles,
 )
+from app.api.v1.health import collect_checks
 from app.core.config_files import ConfigError
 from app.core.errors import ApiError
 from app.db.models import SemanticCacheEntry, User
@@ -126,6 +127,18 @@ async def agent_performance(_: AdminUser, session: SessionDep, days: Days = 7) -
 @router.get("/system/valkey", response_model=ValkeyStatsOut)
 async def valkey_stats(_: AdminUser, session: SessionDep, valkey: ValkeyDep) -> Any:
     return await AdminService(session, valkey).valkey_stats()
+
+
+class HealthOut(BaseModel):
+    status: str
+    checks: dict[str, str]
+
+
+@router.get("/system/health", response_model=HealthOut)
+async def system_health(_: AdminUser, request: Request) -> HealthOut:
+    checks = await collect_checks(request.app.state)
+    healthy = all(value == "ok" for value in checks.values())
+    return HealthOut(status="ok" if healthy else "degraded", checks=checks)
 
 
 @router.get("/system/links", response_model=LinksOut)

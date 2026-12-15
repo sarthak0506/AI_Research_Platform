@@ -28,6 +28,8 @@ export function ThemeToggle() {
 export function AppShell() {
     const { state, logout } = useAuth();
     const navigate = useNavigate();
+    const isStaff =
+        state.status === "signed_in" && ["admin", "security_analyst"].includes(state.user.role);
     return (
         <div className="flex min-h-screen flex-col md:flex-row">
             <a
@@ -40,18 +42,20 @@ export function AppShell() {
                 <p className="mb-4 text-lg font-semibold">ResearchOS</p>
                 <nav aria-label="Main">
                     <ul className="flex flex-wrap gap-1 md:flex-col">
-                        {NAV.map((item) => (
-                            <li key={item.to}>
-                                <NavLink
-                                    to={item.to}
-                                    className={({ isActive }) =>
-                                        `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-sky-100 font-medium text-sky-900 dark:bg-sky-900/50 dark:text-sky-100" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`
-                                    }
-                                >
-                                    {item.label}
-                                </NavLink>
-                            </li>
-                        ))}
+                        {[...NAV, ...(isStaff ? [{ to: "/admin", label: "Admin" }] : [])].map(
+                            (item) => (
+                                <li key={item.to}>
+                                    <NavLink
+                                        to={item.to}
+                                        className={({ isActive }) =>
+                                            `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-sky-100 font-medium text-sky-900 dark:bg-sky-900/50 dark:text-sky-100" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`
+                                        }
+                                    >
+                                        {item.label}
+                                    </NavLink>
+                                </li>
+                            ),
+                        )}
                     </ul>
                 </nav>
             </aside>

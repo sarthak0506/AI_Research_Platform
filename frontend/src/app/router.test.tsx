@@ -6,6 +6,9 @@ import { Providers } from "@/app/providers";
 import { routes } from "@/app/router";
 import { setAccessToken } from "@/services/api";
 
+// the admin area is a lazily imported module (with Recharts): slow to load on a busy machine
+const LAZY = { timeout: 15_000 };
+
 function respond(user: { role: string } | null) {
     vi.stubGlobal(
         "fetch",
@@ -29,6 +32,8 @@ function respond(user: { role: string } | null) {
                     created_at: "2026-12-15T10:00:00Z",
                 });
             if (url.includes("/memory/recent-queries")) return ok([]);
+            if (url.includes("/admin/guardrails/events"))
+                return ok({ total: 0, by_stage: {}, by_action: {}, by_detector: {}, events: [] });
             return ok([]);
         }),
     );
@@ -64,6 +69,35 @@ describe("routing", () => {
         expect(router.state.location.pathname).toBe("/app/research/new");
     });
 
+    it("security analyst sees guardrails only", async () => {
+        respond({ role: "security_analyst" });
+        const router = renderAt("/admin/users");
+        expect(
+            await screen.findByRole("heading", { name: "Guardrails" }, LAZY),
+        ).toBeInTheDocument();
+        expect(router.state.location.pathname).toBe("/admin/guardrails");
+        const nav = screen.getByRole("navigation", { name: "Admin" });
+        const links = [...nav.querySelectorAll("a")].map((a) => a.textContent);
+        expect(links).toEqual(["Guardrails", "Back to research"]);
+    });
+
+    it("admin opens an admin page and sees every admin link", async () => {
+        respond({ role: "admin" });
+        renderAt("/admin/users");
+        expect(await screen.findByRole("heading", { name: "Users" }, LAZY)).toBeInTheDocument();
+        const nav = screen.getByRole("navigation", { name: "Admin" });
+        expect(nav.querySelectorAll("a")).toHaveLength(12);
+    });
+
+    it("shows the Admin link to admins only", async () => {
+        respond({ role: "admin" });
+        renderAt("/app/history");
+        expect(await screen.findByRole("link", { name: "Admin" })).toHaveAttribute(
+            "href",
+            "/admin",
+        );
+    });
+
     it("renders AppShell for a signed-in user", async () => {
         respond({ role: "user" });
         renderAt("/app/research/new");
@@ -73,5 +107,6 @@ describe("routing", () => {
             "href",
             "/app/history",
         );
+        expect(screen.queryByRole("link", { name: "Admin" })).not.toBeInTheDocument();
     });
 });
