@@ -1,17 +1,35 @@
 """/api/v1/users: the user list (admin) and "export my data" (any signed-in user)."""
 
+import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from pydantic import BaseModel
+from sqlalchemy import select, update
 
-from app.api.deps import CurrentUser, SessionDep, SettingsDep, ValkeyDep, require_roles
+from app.api.deps import (
+    CurrentUser,
+    SessionDep,
+    SettingsDep,
+    ValkeyDep,
+    client_ip,
+    require_roles,
+)
 from app.api.v1.auth import UserOut
 from app.cache.recent import RecentQueries
-from app.db.models import Evaluation, Report, ResearchRun, SemanticCacheEntry, User
+from app.core.errors import ApiError
+from app.db.models import (
+    Evaluation,
+    RefreshToken,
+    Report,
+    ResearchRun,
+    SemanticCacheEntry,
+    User,
+)
 from app.db.repositories.users import UserRepository
+from app.services.admin import audit
 
 router = APIRouter(prefix="/users", tags=["users"])
 AdminUser = Annotated[User, Depends(require_roles("admin"))]
@@ -25,6 +43,53 @@ async def list_users(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Any:
     return await UserRepository(session).list(limit, offset)
+
+
+class UserPatchIn(BaseModel):
+    role: Literal["user", "admin", "security_analyst"] | None = None
+    is_active: bool | None = None
+
+
+@router.patch("/{user_id}", response_model=UserOut)
+async def update_user(
+    user_id: uuid.UUID,
+    body: UserPatchIn,
+    admin: AdminUser,
+    session: SessionDep,
+    request: Request,
+) -> Any:
+    """Change a user's role or active flag (audited). An admin cannot change their own account,
+    so the last admin cannot lock everyone out by accident. A deactivated user's sessions end:
+    their refresh tokens are revoked and the next request with an access token is refused."""
+    if user_id == admin.id:
+        raise ApiError(409, "Cannot change your own account", "Ask another admin to do it.")
+    target = await session.get(User, user_id)
+    if target is None or target.deleted_at is not None:
+        raise ApiError(404, "Not found", "no such user")
+    before = {"role": target.role, "is_active": target.is_active}
+    if body.role is not None:
+        target.role = body.role
+    if body.is_active is not None:
+        target.is_active = body.is_active
+        if not body.is_active:
+            await session.execute(
+                update(RefreshToken)
+                .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(UTC))
+            )
+    after = {"role": target.role, "is_active": target.is_active}
+    if after != before:
+        await audit(
+            session,
+            admin,
+            "user_updated",
+            "user",
+            str(user_id),
+            client_ip(request),
+            {"before": before, "after": after},
+        )
+    await session.commit()
+    return target
 
 
 @router.get("/me/export")

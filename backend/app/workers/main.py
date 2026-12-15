@@ -20,6 +20,7 @@ from app.db.session import make_engine, make_session_factory
 from app.evaluation.config import load_evaluation_config
 from app.guardrails.providers import get_guardrail_provider
 from app.llm.factory import build_llm_client
+from app.llm.overrides import DbOverrideSource
 from app.llm.usage import UsageRecorder
 from app.observability import metric_hooks, metrics
 from app.observability.events import RunEventStream
@@ -80,7 +81,13 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
         deps = GraphDeps(
             settings=settings,
             sessions=sessions,
-            llm=build_llm_client(settings, valkey, gateway_http, recorder=UsageRecorder(sessions)),
+            llm=build_llm_client(
+                settings,
+                valkey,
+                gateway_http,
+                recorder=UsageRecorder(sessions),
+                override_source=DbOverrideSource(sessions),
+            ),
             prompts=PromptRegistry(),
             providers=build_providers(
                 enabled,

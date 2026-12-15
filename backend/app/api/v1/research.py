@@ -11,11 +11,19 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select, text, update
 
-from app.api.deps import CurrentUser, GuardrailsDep, SessionDep, SettingsDep, ValkeyDep
+from app.api.deps import (
+    CurrentUser,
+    GuardrailsDep,
+    SessionDep,
+    SettingsDep,
+    ValkeyDep,
+    client_ip,
+)
 from app.core.errors import ApiError
 from app.db.models import AgentExecution, Report, ResearchRun, RunSource, Source, User
 from app.observability.events import RunEventStream, format_sse
 from app.schemas.plan import PlanEdits
+from app.services.admin import audit
 from app.services.exports import ExportService
 from app.services.research import ResearchService
 from app.workflows.runner import TERMINAL
@@ -213,6 +221,7 @@ async def delete_run(
     session: SessionDep,
     valkey: ValkeyDep,
     settings: SettingsDep,
+    request: Request,
 ) -> None:
     """Delete a run and everything it produced: report, claims, sources it linked, evaluation,
     cache entries, checkpoints, events and generated files. LLM usage records are kept (quotas
@@ -233,6 +242,7 @@ async def delete_run(
     for statement in DELETE_CHECKPOINTS:
         await session.execute(statement, {"t": str(run.id)})
     await session.execute(delete(ResearchRun).where(ResearchRun.id == run.id))
+    await audit(session, user, "run_deleted", "research_run", str(run.id), client_ip(request))
     await session.commit()
     await valkey.delete(f"run:{run.id}:events")
     exports = ExportService(session, settings.EXPORT_DIR)

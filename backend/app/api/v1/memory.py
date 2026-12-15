@@ -8,16 +8,24 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app.api.deps import CurrentUser, SessionDep, SettingsDep, ValkeyDep, require_roles
+from app.api.deps import (
+    CurrentUser,
+    SessionDep,
+    SettingsDep,
+    ValkeyDep,
+    client_ip,
+    require_roles,
+)
 from app.cache.recent import RecentQueries
 from app.cache.semantic_cache import CacheVersions, forget_user, invalidate
 from app.db.models import CacheLookup, SemanticCacheEntry, User
 from app.llm.aliases import load_llm_config, model_config_hash
 from app.prompts.registry import prompt_bundle_version
+from app.services.admin import audit
 
 router = APIRouter(tags=["memory"])
 AdminUser = Annotated[User, Depends(require_roles("admin"))]
@@ -96,19 +104,37 @@ async def cache_stats(user: CurrentUser, session: SessionDep) -> CacheStatsOut:
 
 @router.delete("/memory", response_model=ForgetOut)
 async def forget_everything(
-    user: CurrentUser, session: SessionDep, valkey: ValkeyDep, settings: SettingsDep
+    user: CurrentUser,
+    session: SessionDep,
+    valkey: ValkeyDep,
+    settings: SettingsDep,
+    request: Request,
 ) -> ForgetOut:
     """Delete the user's cache entries and recent queries. Reports and runs are kept: delete
     those one by one. Nothing else is remembered about the user yet."""
     entries = await forget_user(session, valkey, user.id)
     recent = await RecentQueries(valkey, settings.STM_RECENT_QUERIES_TTL_DAYS).clear(user.id)
+    await audit(
+        session,
+        user,
+        "memory_forgotten",
+        "user",
+        str(user.id),
+        client_ip(request),
+        {"cache_entries": entries, "recent_queries": recent},
+    )
+    await session.commit()
     log.info("memory_forgotten", user_id=str(user.id), cache_entries=entries)
     return ForgetOut(cache_entries=entries, recent_queries=recent)
 
 
 @router.post("/admin/cache/invalidate", response_model=InvalidateOut)
 async def admin_invalidate(
-    body: InvalidateIn, admin: AdminUser, session: SessionDep, settings: SettingsDep
+    body: InvalidateIn,
+    admin: AdminUser,
+    session: SessionDep,
+    settings: SettingsDep,
+    request: Request,
 ) -> InvalidateOut:
     current = None
     if body.stale_only:
@@ -122,6 +148,16 @@ async def admin_invalidate(
     n = await invalidate(
         session, reason=body.reason, user_id=body.user_id, current_versions=current
     )
+    await audit(
+        session,
+        admin,
+        "cache_invalidated",
+        "cache",
+        str(body.user_id) if body.user_id else "all",
+        client_ip(request),
+        {"reason": body.reason, "stale_only": body.stale_only, "count": n},
+    )
+    await session.commit()
     log.info(
         "cache_invalidated",
         admin_id=str(admin.id),

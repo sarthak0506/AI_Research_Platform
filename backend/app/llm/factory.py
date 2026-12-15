@@ -1,7 +1,7 @@
 """Builds the production LlmClient from settings; model IDs and quotas come from the environment."""
 
 import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ def build_llm_client(
     on_fallback: FallbackHook | None = None,
     overrides: dict[str, AliasOverride] | None = None,
     env: Mapping[str, str] | None = None,
+    override_source: Callable[[], Awaitable[dict[str, AliasOverride]]] | None = None,
 ) -> LlmClient:
     config = load_llm_config(Path(settings.LLM_CONFIG_PATH), os.environ if env is None else env)
     return LlmClient(
@@ -34,4 +35,5 @@ def build_llm_client(
         recorder=recorder,
         on_fallback=on_fallback,
         overrides=overrides,
+        override_source=override_source,
     )

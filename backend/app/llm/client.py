@@ -120,10 +120,12 @@ class LlmClient:
         on_fallback: FallbackHook | None = None,
         recorder: Recorder | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        override_source: Callable[[], Awaitable[dict[str, AliasOverride]]] | None = None,
     ) -> None:
         self.config, self.quota, self.breaker, self.http = config, quota, breaker, http
         self.api_key = api_key
         self.overrides = overrides or {}
+        self.override_source = override_source  # admin overrides, read before each call
         self.on_fallback = on_fallback
         self.recorder = recorder
         self.sleep = sleep
@@ -140,7 +142,8 @@ class LlmClient:
     async def complete[T: BaseModel](
         self, alias: str, messages: Messages, schema: type[T], *, ctx: CallContext
     ) -> LlmResult[T]:
-        resolved = resolve_alias(self.config, alias, self.overrides)
+        overrides = await self.override_source() if self.override_source else self.overrides
+        resolved = resolve_alias(self.config, alias, overrides)
         skipped: list[tuple[str, str]] = []
         for index, profile in enumerate(resolved.chain):
             name = profile.name

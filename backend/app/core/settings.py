@@ -73,6 +73,16 @@ class Settings(BaseSettings):
     EXPORT_DIR: str = "/data/exports"  # generated PDF/DOCX downloads (volume "exports")
     # Prometheus /metrics on this container-internal port; 0 = off. Compose never publishes it.
     METRICS_PORT: int = 0
+    # Langfuse tracing (P9 T9.2); off unless the observability profile runs and keys are set
+    TRACING_ENABLED: bool = False
+    LANGFUSE_HOST: str = "http://langfuse-web:3000"
+    LANGFUSE_PUBLIC_KEY: SecretStr = SecretStr("")
+    LANGFUSE_SECRET_KEY: SecretStr = SecretStr("")
+    LANGFUSE_MASK_CONTENT: bool = True
+    # Browser URLs for links on the admin System page; empty hides a link
+    LANGFUSE_UI_URL: str = ""
+    GRAFANA_UI_URL: str = ""
+    PROMETHEUS_UI_URL: str = ""
     RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)
     USER_DAILY_RESEARCH_QUOTA: int = Field(default=10, gt=0)
     USER_DAILY_TOKEN_QUOTA: int = Field(default=300_000, gt=0)
