@@ -19,7 +19,7 @@ class FlakyQueue:
 
     async def ensure_group(self) -> None: ...
 
-    async def reclaim_stale(self, count: int = 1) -> list[Job]:
+    async def reclaim_stale(self, count: int = 1, on_dead: object = None) -> list[Job]:
         return []
 
     async def claim_next(self, block_ms: int = 5_000) -> Job | None:

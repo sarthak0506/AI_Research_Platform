@@ -49,7 +49,8 @@ class Worker:
         self.heartbeat_s = heartbeat_s
 
     async def next_job(self, block_ms: int) -> Job | None:
-        reclaimed = await self.queue.reclaim_stale(count=1)
+        on_dead = getattr(self.handler, "dead_lettered", None)
+        reclaimed = await self.queue.reclaim_stale(count=1, on_dead=on_dead)
         if reclaimed:
             return reclaimed[0]
         return await self.queue.claim_next(block_ms=block_ms)

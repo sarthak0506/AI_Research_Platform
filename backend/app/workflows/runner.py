@@ -112,7 +112,9 @@ class ResearchJobHandler:
             await self._fail(job, exc.code, str(exc))
             return JobOutcome.FAILED
         except NodeError as exc:
-            if job.deliveries < self.max_deliveries:
+            # the queue dead-letters a job when it is claimed for the max_deliveries-th time,
+            # without running it: so the last delivery that runs must end the run itself
+            if job.deliveries + 1 < self.max_deliveries:
                 # Every model is unavailable right now (quota windows, open breakers, overload).
                 # Leave the job pending: it is reclaimed after JOB_CLAIM_IDLE_SECONDS and resumes
                 # at this node from the checkpoint, so finished work is not repeated.
@@ -160,6 +162,20 @@ class ResearchJobHandler:
         snapshot = await self.graph.aget_state({"configurable": {"thread_id": run_id}})
         warnings = snapshot.values.get("warnings") if snapshot.values else None
         return list(warnings) if warnings is not None else None
+
+    async def dead_lettered(self, job: Job) -> None:
+        """The queue gave up on this job (its worker crashed on every delivery): end the run
+        as failed, unless it already ended, so it never shows "running" forever."""
+        async with self.deps.sessions() as session:
+            status = await session.scalar(
+                select(ResearchRun.status).where(ResearchRun.id == uuid.UUID(job.run_id))
+            )
+        if status is not None and status not in TERMINAL:
+            await self._fail(
+                job,
+                "worker_crashed",
+                f"stopped after {job.deliveries} deliveries; see the worker log",
+            )
 
     async def _fail(self, job: Job, code: str, message: str) -> None:
         log.warning("run_failed", run_id=job.run_id, code=code)

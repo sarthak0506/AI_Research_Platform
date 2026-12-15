@@ -9,6 +9,7 @@
 """
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -89,8 +90,13 @@ class JobQueue:
         summary = await self.client.xpending(self.stream, self.group)
         return int(summary["pending"])
 
-    async def reclaim_stale(self, count: int = 10) -> list[Job]:
-        """Take over entries idle > claim_idle_ms; dead-letter those at max_deliveries."""
+    async def reclaim_stale(
+        self,
+        count: int = 10,
+        on_dead: Callable[[Job], Awaitable[None]] | None = None,
+    ) -> list[Job]:
+        """Take over entries idle > claim_idle_ms; dead-letter those at max_deliveries and tell
+        ``on_dead`` (the run must not stay "running" with no job behind it)."""
         reply = await self.client.xautoclaim(
             self.stream, self.group, self.consumer, self.claim_idle_ms, "0-0", count=count
         )
@@ -103,6 +109,8 @@ class JobQueue:
             job = self._job(entry_id, fields, deliveries)
             if deliveries >= self.max_deliveries:
                 await self.dead_letter(job, "max deliveries reached")
+                if on_dead is not None:
+                    await on_dead(job)
             else:
                 jobs.append(job)
         return jobs

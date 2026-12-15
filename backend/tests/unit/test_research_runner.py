@@ -89,7 +89,9 @@ async def test_llm_unavailable_is_retried_until_the_last_delivery() -> None:
         {"reason": "llm_unavailable", "alias": "writer", "attempt": 1},
     ) in events.items
     assert failures == []
-    outcome = await handler(Job(entry_id="1-0", run_id=RUN_ID, kind="start", deliveries=3))
+    # delivery 2 is the last that runs: the queue dead-letters the 3rd claim without running it,
+    # so this delivery must end the run (resumable: llm_unavailable), not leave it "running"
+    outcome = await handler(Job(entry_id="1-0", run_id=RUN_ID, kind="start", deliveries=2))
     assert outcome == JobOutcome.FAILED
     assert failures[0][0] == "llm_unavailable"
 
@@ -111,3 +113,13 @@ def test_over_long_quote_drops_only_that_finding() -> None:
     assert _check(_finding(chunk[:350]), chunk)[1] == "quote_too_long"
     assert _check(_finding(chunk[:200]), chunk)[1] is None
     assert _check(_finding(chunk[:200], "x" * 500), chunk)[1] == "statement_too_long"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "failed"), [("running", True), ("completed", False)])
+async def test_dead_lettered_job_ends_a_running_run(status: str, failed: bool) -> None:
+    failures: list[tuple[str, str]] = []
+    handler, _ = _handler(failures)
+    handler.deps.sessions = lambda: _Session(status)  # scalar(select(status)) -> status
+    await handler.dead_lettered(Job(entry_id="1-0", run_id=RUN_ID, kind="start", deliveries=3))
+    assert [code for code, _ in failures] == (["worker_crashed"] if failed else [])

@@ -78,10 +78,16 @@ async def test_handler_crashing_three_times_goes_to_dlq(valkey: Valkey, unique: 
     await q.ensure_group()
     await q.enqueue("run-bad", "start")
 
-    async def explode(job: Job) -> JobOutcome:
-        raise RuntimeError("boom")
+    told: list[str] = []
 
-    worker = Worker(q, explode)
+    class Exploding:
+        async def __call__(self, job: Job) -> JobOutcome:
+            raise RuntimeError("boom")
+
+        async def dead_lettered(self, job: Job) -> None:  # the runner ends the run here
+            told.append(job.run_id)
+
+    worker = Worker(q, Exploding())
     first = await worker.run_once(block_ms=100)
     assert first is not None
     assert (first.outcome, first.error, first.job.deliveries) == (None, "RuntimeError", 1)
@@ -93,6 +99,7 @@ async def test_handler_crashing_three_times_goes_to_dlq(valkey: Valkey, unique: 
     assert await worker.run_once(block_ms=100) is None  # third delivery: dead-lettered, not run
     dead = await valkey.xrange(f"{unique}:dlq")
     assert [d[1]["run_id"] for d in dead] == ["run-bad"]
+    assert told == ["run-bad"]  # the handler hears of it, so the run is not left "running"
     assert await q.pending_count() == 0
     assert await valkey.ttl(unique) == -1  # job streams are never expired or evicted
     assert await valkey.ttl(f"{unique}:dlq") == -1
