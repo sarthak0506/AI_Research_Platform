@@ -16,7 +16,7 @@ aliases:                      # per-agent choice of model *profiles*
   planner:     { primary: large,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: low,    max_tokens: 1500 } }
   extractor:   { primary: small,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: low,    max_tokens: 2000, temperature: 0 } }
   synthesizer: { primary: small,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: low,    max_tokens: 1500 } }
-  writer:      { primary: large,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: medium, max_tokens: 2500, temperature: 0.4 }, timeout_s: 90 }
+  writer:      { primary: large,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: medium, max_tokens: 4000, temperature: 0.4 }, timeout_s: 90 }
   verifier:    { primary: large,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: low,    max_tokens: 1500, temperature: 0 } }
   judge:       { primary: small,      fallbacks: [fallback_1, fallback_2], params: { reasoning_effort: low,    max_tokens: 800,  temperature: 0 } }
   moderator:   { primary: moderation, fallbacks: [fallback_1, fallback_2], params: { max_tokens: 300, temperature: 0 } }

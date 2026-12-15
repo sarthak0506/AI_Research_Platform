@@ -33,7 +33,7 @@ def test_model_ids_and_quotas_come_from_env(config: LlmConfig, env: dict[str, st
 
 def test_writer_params(config: LlmConfig) -> None:
     writer = resolve_alias(config, "writer")
-    assert writer.params == {"temperature": 0.4, "reasoning_effort": "medium", "max_tokens": 2500}
+    assert writer.params == {"temperature": 0.4, "reasoning_effort": "medium", "max_tokens": 4000}
     assert writer.timeout_s == 90
 
 
@@ -54,9 +54,9 @@ def test_chain_order_and_local_timeout(config: LlmConfig) -> None:
 def test_profile_adapts_params_it_rejects(config: LlmConfig) -> None:
     writer = resolve_alias(config, "writer")
     openai = config.models["fallback_1"].adapt_params(writer.params)
-    assert openai == {"reasoning_effort": "medium", "max_completion_tokens": 2500}
+    assert openai == {"reasoning_effort": "medium", "max_completion_tokens": 4000}
     gemma = config.models["fallback_2"].adapt_params(writer.params)
-    assert gemma == {"temperature": 0.4, "max_tokens": 2500}
+    assert gemma == {"temperature": 0.4, "max_tokens": 4000}
 
 
 def test_override_switches_primary(config: LlmConfig) -> None:

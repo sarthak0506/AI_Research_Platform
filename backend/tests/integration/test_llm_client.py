@@ -60,6 +60,7 @@ def _client(
     gateway: Gateway,
     fallbacks: list[tuple[str, str, str]],
     records: list[LlmCallRecord] | None = None,
+    sleeps: list[float] | None = None,
 ) -> LlmClient:
     config = LlmConfig(
         version=3,
@@ -87,6 +88,10 @@ def _client(
         if records is not None:
             records.append(call)
 
+    async def sleep(seconds: float) -> None:
+        if sleeps is not None:
+            sleeps.append(seconds)
+
     http = httpx.AsyncClient(transport=httpx.MockTransport(gateway), base_url="http://gateway/v1")
     return LlmClient(
         config,
@@ -96,6 +101,7 @@ def _client(
         "sk-bf-test",
         on_fallback=record,
         recorder=add_record,
+        sleep=sleep,
     )
 
 
@@ -130,6 +136,37 @@ async def test_5xx_falls_back_and_emits_event(valkey: Valkey, unique: str) -> No
     assert result.skipped == [(f"{unique}large", "http_503")]
     assert fallbacks == [("plan", f"{unique}large", f"{unique}fb")]
     assert (await client.breaker.state(f"{unique}large")).failures == 1
+
+
+async def test_short_429_waits_and_retries_the_same_model(valkey: Valkey, unique: str) -> None:
+    gw = Gateway(
+        {
+            "groq/large": [
+                httpx.Response(429, headers={"retry-after": "3"}),
+                ok(json.dumps(PLAN)),
+            ],
+            "gemini/gemma": [ok(json.dumps(PLAN))],
+        }
+    )
+    sleeps: list[float] = []
+    client = _client(valkey, unique, gw, fallbacks := [], sleeps=sleeps)
+    result = await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
+    assert (result.profile, result.fallback_used, result.attempt) == (f"{unique}large", False, 1)
+    assert sleeps == [3.0]
+    assert fallbacks == []
+
+
+async def test_repeated_short_429s_fall_back_after_two_waits(valkey: Valkey, unique: str) -> None:
+    limited = httpx.Response(429, headers={"retry-after": "2"})
+    gw = Gateway(
+        {"groq/large": [limited, limited, limited], "gemini/gemma": [ok(json.dumps(PLAN))]}
+    )
+    sleeps: list[float] = []
+    client = _client(valkey, unique, gw, [], sleeps=sleeps)
+    result = await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
+    assert result.fallback_used
+    assert result.skipped == [(f"{unique}large", "rate_limited")]
+    assert sleeps == [2.0, 2.0]
 
 
 async def test_long_429_opens_breaker_and_next_call_skips_primary(
@@ -168,6 +205,45 @@ async def test_twice_invalid_moves_on_then_node_error(valkey: Valkey, unique: st
         (f"{unique}fb", "invalid_output"),
     ]
     assert len(gw.calls) == 4
+
+
+def _json_validate_failed() -> httpx.Response:
+    # Groq's answer, as Bifrost passed it through live on 2026-12-15
+    return httpx.Response(
+        400,
+        json={
+            "is_bifrost_error": False,
+            "status_code": 400,
+            "error": {
+                "type": "invalid_request_error",
+                "code": "json_validate_failed",
+                "message": "Failed to generate JSON. Please adjust your prompt.",
+            },
+        },
+    )
+
+
+async def test_provider_json_failure_is_repaired_not_fatal(valkey: Valkey, unique: str) -> None:
+    gw = Gateway({"groq/large": [_json_validate_failed(), ok(json.dumps(PLAN))]})
+    records: list[LlmCallRecord] = []
+    client = _client(valkey, unique, gw, [], records)
+    result = await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
+    assert result.attempt == 2
+    assert [(r.status, r.http_status) for r in records] == [("invalid_output", 400), ("ok", 200)]
+    assert "not valid JSON" in gw.calls[1]["messages"][-1]["content"]
+
+
+async def test_provider_json_failure_twice_falls_back(valkey: Valkey, unique: str) -> None:
+    gw = Gateway(
+        {
+            "groq/large": [_json_validate_failed(), _json_validate_failed()],
+            "gemini/gemma": [ok(json.dumps(PLAN))],
+        }
+    )
+    client = _client(valkey, unique, gw, [])
+    result = await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
+    assert result.fallback_used
+    assert result.skipped == [(f"{unique}large", "invalid_output")]
 
 
 async def test_auth_error_is_raised_not_hidden_by_fallback(valkey: Valkey, unique: str) -> None:

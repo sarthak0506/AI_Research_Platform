@@ -49,7 +49,7 @@ def test_alias_params_match_spec(repo_root: Path) -> None:
     writer = aliases["writer"]
     assert writer["params"] == {
         "reasoning_effort": "medium",
-        "max_tokens": 2500,
+        "max_tokens": 4000,  # 2500 cut off Standard sections (live, 2026-12-15)
         "temperature": 0.4,
     }
     assert writer["timeout_s"] == 90

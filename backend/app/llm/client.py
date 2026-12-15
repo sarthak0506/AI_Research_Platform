@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from app.llm.aliases import AliasOverride, LlmConfig, ModelProfile, resolve_alias
 from app.llm.breaker import CircuitBreaker
-from app.llm.quota import QuotaManager, parse_duration_s
+from app.llm.quota import MAX_WAIT_S, QuotaManager, parse_duration_s
 from app.llm.structured import (
     StructuredOutputError,
     parse_structured,
@@ -29,6 +29,9 @@ from app.llm.usage import LlmCallRecord, current_execution_id, estimate_cost_usd
 
 Messages = list[dict[str, str]]
 HOSTED_CONCURRENCY = 2
+RATE_LIMIT_RETRIES = 2
+"""Waits on a short 429 (reset within `MAX_WAIT_S`) before this call moves to the next model."""
+MIN_RATE_LIMIT_WAIT_S = 1.0
 LOCAL_CONCURRENCY = 1
 
 
@@ -39,6 +42,17 @@ class NodeError(Exception):
         super().__init__(f"alias {alias!r}: all models failed: {attempts}")
         self.alias = alias
         self.attempts = attempts
+
+
+GENERATION_FAILURE_CODES = frozenset({"json_validate_failed"})
+
+
+def _is_generation_failure(response: httpx.Response) -> bool:
+    try:
+        error = response.json().get("error") or {}
+    except ValueError:
+        return False
+    return isinstance(error, dict) and error.get("code") in GENERATION_FAILURE_CODES
 
 
 class GatewayRequestError(Exception):
@@ -188,7 +202,9 @@ class LlmClient:
         convo = list(messages)
         in_total = out_total = 0
         started = time.monotonic()
-        for attempt in (1, 2):  # the second attempt is the single repair call
+        attempt = rate_waits = 0
+        while attempt < 2:  # the second attempt is the single repair call
+            attempt += 1
             call_started = time.monotonic()
             try:
                 response = await self.http.post(
@@ -208,9 +224,32 @@ class LlmClient:
             status = response.status_code
             await self.quota.apply_headers(profile.name, response.headers)
             if status == 429:
-                await self.breaker.record_rate_limited(profile.name, _retry_after(response))
+                reset_s = _retry_after(response)
                 await self._record(profile, info, "rate_limited", attempt, call_started, response)
+                if rate_waits < RATE_LIMIT_RETRIES and reset_s <= MAX_WAIT_S:
+                    # A per-minute token limit refills within seconds (parallel branches hit it
+                    # together): waiting beats falling back to a model that may be worse or out
+                    # of quota. The wait does not count as an attempt.
+                    rate_waits += 1
+                    attempt -= 1
+                    await self.sleep(max(reset_s, MIN_RATE_LIMIT_WAIT_S))
+                    continue
+                await self.breaker.record_rate_limited(profile.name, reset_s)
                 return "rate_limited"
+            if status == 400 and _is_generation_failure(response):
+                # The provider's own JSON check rejected what the model wrote (Groq:
+                # json_validate_failed), e.g. output cut off at max_tokens: a bad *output*, not a
+                # bad request. One repair call, then the next model, as for invalid JSON.
+                await self._record(profile, info, "invalid_output", attempt, call_started, response)
+                convo = [
+                    *messages,
+                    {
+                        "role": "user",
+                        "content": "Your previous reply was not valid JSON for the required "
+                        "schema. Reply again with only valid JSON, keeping it concise.",
+                    },
+                ]
+                continue
             if status >= 400:
                 await self._record(profile, info, f"http_{status}", attempt, call_started, response)
                 if status < 500:

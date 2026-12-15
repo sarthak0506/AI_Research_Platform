@@ -153,9 +153,16 @@ def check_acceptance(summary: RunSummary) -> list[str]:
 
 
 class Api:
-    def __init__(self, base: str) -> None:
+    def __init__(self, base: str, credentials: dict[str, str] | None = None) -> None:
         self.base = base
         self.token: str | None = None
+        self.credentials = credentials
+
+    def login(self) -> None:
+        if self.credentials is None:
+            raise RuntimeError("no credentials to log in with")
+        self.token = None
+        self.token = self.request("POST", "/auth/login", self.credentials)["access_token"]
 
     def request(
         self,
@@ -163,6 +170,23 @@ class Api:
         path: str,
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+    ) -> Any:
+        """One call; a 401 with a token (it expired: access tokens last 15 min, a run as long)
+        logs in again and retries once."""
+        try:
+            return self._send(method, path, body, headers)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 401 or self.token is None or self.credentials is None:
+                raise
+        self.login()
+        return self._send(method, path, body, headers)
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        headers: dict[str, str] | None,
     ) -> Any:
         all_headers = {"Content-Type": "application/json", **(headers or {})}
         if self.token:
@@ -271,13 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     date = datetime.now(UTC).date().isoformat()
     results = args.results or RESULTS_DIR / f"{args.mode}-{date}.json"
     results.parent.mkdir(parents=True, exist_ok=True)
-    api = Api(f"http://127.0.0.1:{env.get('API_PORT', '18000')}/api/v1")
-    login = api.request(
-        "POST",
-        "/auth/login",
-        {"email": env["INITIAL_ADMIN_EMAIL"], "password": env["INITIAL_ADMIN_PASSWORD"]},
-    )
-    api.token = login["access_token"]
+    credentials = {"email": env["INITIAL_ADMIN_EMAIL"], "password": env["INITIAL_ADMIN_PASSWORD"]}
+    api = Api(f"http://127.0.0.1:{env.get('API_PORT', '18000')}/api/v1", credentials)
+    api.login()
     summaries = run_topics(api, args.topics.split(","), args.mode, results)
     failed = 0
     for s in summaries:

@@ -1,5 +1,6 @@
 from typing import Any
 
+import pytest
 from app.reports.sections import SECTIONS
 from evals.runner import RunSummary, check_acceptance, summarize, to_run
 
@@ -93,3 +94,46 @@ def test_summary_round_trips_as_json() -> None:
 
     s = RunSummary(topic_id="t", mode="quick")
     assert RunSummary(**asdict(s)) == s
+
+
+class _Resp:
+    def __init__(self, body: str) -> None:
+        self.body = body
+
+    def __enter__(self) -> "_Resp":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body.encode()
+
+
+def test_api_logs_in_again_when_the_token_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import urllib.error
+    import urllib.request
+
+    from evals.runner import Api
+
+    sent: list[tuple[str, str | None]] = []
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float) -> _Resp:
+        auth = req.get_header("Authorization")
+        sent.append((req.full_url.rsplit("/v1", 1)[1], auth))
+        if req.full_url.endswith("/auth/login"):
+            return _Resp('{"access_token": "fresh"}')
+        if auth == "Bearer stale":
+            raise urllib.error.HTTPError(req.full_url, 401, "expired", {}, io.BytesIO(b"{}"))  # type: ignore[arg-type]
+        return _Resp('{"status": "running"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    api = Api("http://api/v1", {"email": "a@b.c", "password": "p"})
+    api.token = "stale"
+    assert api.request("GET", "/research/1") == {"status": "running"}
+    assert sent == [
+        ("/research/1", "Bearer stale"),
+        ("/auth/login", None),
+        ("/research/1", "Bearer fresh"),
+    ]

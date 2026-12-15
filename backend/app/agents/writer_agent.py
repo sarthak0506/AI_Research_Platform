@@ -211,7 +211,7 @@ def _prior_text(sections: dict[str, dict[str, Any]]) -> str:
 
 
 REVISE_SECTIONS_PER_CALL = 3
-REVISE_MAX_OUT = 2500  # config/llm.yaml writer max_tokens
+REVISE_MAX_OUT = 4000  # config/llm.yaml writer max_tokens
 
 
 async def _revise(
