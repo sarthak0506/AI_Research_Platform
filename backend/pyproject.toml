@@ -25,11 +25,13 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "../scripts"]
-addopts = "-ra --strict-markers -m 'not smoke and not live'"
+addopts = "-ra --strict-markers -m 'not smoke and not live and not integration'"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "smoke: needs the core stack running (make up)",
     "internet: needs outbound internet from containers",
     "live: calls Groq through the gateway and spends free-tier quota",
+    "integration: runs inside the Compose network against real services (make integration)",
 ]
 
 [tool.mypy]

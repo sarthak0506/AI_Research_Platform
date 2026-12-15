@@ -33,9 +33,15 @@ def test_images_are_pinned_by_digest(repo_root: Path) -> None:
 
 
 def test_dockerfile_base_images_are_pinned(repo_root: Path) -> None:
+    stages: set[str] = set()
     for line in (repo_root / "backend/Dockerfile").read_text().splitlines():
-        if line.startswith("FROM "):
-            assert "@sha256:" in line, line
+        if not line.startswith("FROM "):
+            continue
+        parts = line.split()
+        if parts[1] not in stages:  # an external image, not an earlier build stage
+            assert "@sha256:" in parts[1], line
+        if len(parts) >= 4 and parts[2].upper() == "AS":
+            stages.add(parts[3])
 
 
 def test_dockerignore_excludes_env(repo_root: Path) -> None:
@@ -73,4 +79,7 @@ def test_compose_variables_exist_in_env_example(repo_root: Path) -> None:
 
 
 def test_services_are_in_core_profile(repo_root: Path) -> None:
-    assert [n for n, s in _services(repo_root).items() if "core" not in s.get("profiles", [])] == []
+    # The test runner is the only service outside `core` (profile `test`, `make integration`).
+    services = _services(repo_root).items()
+    missing = [n for n, s in services if not {"core", "test"} & set(s.get("profiles", []))]
+    assert missing == []

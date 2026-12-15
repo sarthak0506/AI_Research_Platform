@@ -98,7 +98,7 @@ services:
       start_period: 10s
 
   migrate:
-    build: { context: ., dockerfile: backend/Dockerfile }
+    build: { context: ., dockerfile: backend/Dockerfile, target: runtime }
     image: researchos-api:dev
     profiles: ["core", "full"]
     command: ["sh", "-c", "alembic upgrade head && python -m app.seed_admin"]
@@ -116,7 +116,7 @@ services:
 
   api:
     <<: *restart
-    build: { context: ., dockerfile: backend/Dockerfile }
+    build: { context: ., dockerfile: backend/Dockerfile, target: runtime }
     image: researchos-api:dev
     profiles: ["core", "full"]
     environment:
@@ -157,6 +157,18 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+  tests:
+    build: { context: ., dockerfile: backend/Dockerfile, target: test }
+    image: researchos-api-test:dev
+    profiles: ["test"]
+    environment:
+      VALKEY_HOST: valkey
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+    networks: [backend]
+    depends_on:
+      valkey: { condition: service_healthy }
+    restart: "no"
 
 networks:
   backend:

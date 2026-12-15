@@ -5,7 +5,7 @@ COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
 .PHONY: help setup secrets env-check sync hooks lint typecheck test up down ps logs \
-        compose-check smoke smoke-live reset
+        compose-check smoke integration smoke-live reset
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -51,6 +51,9 @@ compose-check: ## Validate docker-compose.yml against .env.example
 
 smoke: ## Smoke tests against the running stack (no Groq calls)
 	cd backend && uv run pytest -m "smoke and not live"
+
+integration: ## Integration tests inside the Compose network (queue, events) against real services
+	$(COMPOSE) --profile core --profile test run --rm --build tests
 
 smoke-live: ## One real Groq call through the gateway (uses free-tier quota)
 	cd backend && uv run pytest -m live

@@ -9,7 +9,15 @@ COPY backend/app ./app
 COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Test image: dev dependencies + tests, used by `make integration` inside the Compose network.
+FROM build AS test
+RUN uv sync --locked --no-install-project
+COPY backend/tests ./tests
+ENV PATH=/opt/venv/bin:$PATH
+CMD ["pytest", "tests/integration", "-m", "integration", "-q"]
+
+# Runtime image (default target): no dev dependencies, non-root.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 RUN useradd --system --uid 10001 --home-dir /app app
 WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
