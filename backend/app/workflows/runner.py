@@ -74,6 +74,23 @@ class ResearchJobHandler:
             await self._fail(job, exc.code, str(exc))
             return JobOutcome.FAILED
         except NodeError as exc:
+            if job.deliveries < self.max_deliveries:
+                # Every model is unavailable right now (quota windows, open breakers, overload).
+                # Leave the job pending: it is reclaimed after JOB_CLAIM_IDLE_SECONDS and resumes
+                # at this node from the checkpoint, so finished work is not repeated.
+                await self.deps.events.append(
+                    job.run_id,
+                    "retry_scheduled",
+                    {"reason": "llm_unavailable", "alias": exc.alias, "attempt": job.deliveries},
+                )
+                log.warning(
+                    "run_retry_scheduled",
+                    run_id=job.run_id,
+                    alias=exc.alias,
+                    attempt=job.deliveries,
+                    attempts=exc.attempts,
+                )
+                raise
             await self._fail(job, "llm_unavailable", f"all models failed for {exc.alias}")
             return JobOutcome.FAILED
         except GatewayRequestError as exc:

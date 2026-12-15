@@ -53,7 +53,10 @@ def test_alias_params_match_spec(repo_root: Path) -> None:
         "temperature": 0.4,
     }
     assert writer["timeout_s"] == 90
-    assert aliases["extractor"]["params"]["max_tokens"] == 1200
+    # Spec §14 says 1200; raised to 2000 after the live run of 2026-12-15, where Gemma and
+    # gpt-oss-20b hit the cap (reasoning tokens count) and returned truncated JSON. See
+    # docs/plan/open-questions.md #22.
+    assert aliases["extractor"]["params"]["max_tokens"] == 2000
     assert aliases["extractor"]["params"]["temperature"] == 0
     assert aliases["moderator"]["params"]["max_tokens"] == 300
 

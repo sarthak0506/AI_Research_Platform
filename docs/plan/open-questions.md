@@ -26,3 +26,6 @@ Items marked **decided** were settled while building; the rest are open.
 | 19 | 08 §22.2 | HITL acceptance needs the UI, so it can only be checked in P8 although HITL is built in P4 | P4/P8 | open |
 | 20 | 09 §26 | Endpoints with no phase: follow-ups, `/users/me/export`, `DELETE /research/{id}`, admin cache endpoints | — | plan assigns them to P7/P8 |
 | 21 | 08 §21 | The image scanner is unnamed, while the docs cite the 2026 Trivy-Action compromise | P11 | open |
+| 22 | 06 §14 `llm.yaml` | Extractor `max_tokens` 1200 is too small: reasoning tokens count toward it, and live runs on 2026-12-15 got truncated JSON from gpt-oss-20b and Gemma | P3 | **decided**: 2000, with at most 6 findings per call; over-long quotes are dropped per finding, not per reply |
+| 23 | 05 §14.2, 06 §15.3 | When every model is briefly unavailable (quota window, open breaker, provider 503) the node fails; spec does not say whether the run fails | P3 | **decided**: the job stays pending and is redelivered after `JOB_CLAIM_IDLE_SECONDS` (120 s), resuming at that node; the run fails only on the last delivery |
+| 24 | 02 §4.5 | `wall_clock_limit_s` per mode is not enforced yet; free-tier waits can exceed 300 s for Quick | P4 | open: enforce with cancellation in P4 |

@@ -17,10 +17,16 @@ from app.schemas.research import ExtractedFinding, ExtractedFindings
 from app.workflows.deps import GraphDeps
 from app.workflows.state import ResearchState, stable_id
 
-MAX_FINDINGS_PER_CALL = 8
+MAX_FINDINGS_PER_CALL = 6
+MAX_QUOTE_CHARS = 300  # spec §5.2
+MAX_STATEMENT_CHARS = 400
 
 
 def _check(finding: ExtractedFinding, chunk_text: str) -> tuple[float, str | None]:
+    if len(finding.quote) > MAX_QUOTE_CHARS:
+        return 0.0, "quote_too_long"
+    if len(finding.statement) > MAX_STATEMENT_CHARS:
+        return 0.0, "statement_too_long"
     score = quote_match_score(finding.quote, chunk_text)
     if score < QUOTE_MIN_SCORE:
         return score, "quote_mismatch"

@@ -15,6 +15,7 @@ FAILURE_THRESHOLD = 5
 RATE_LIMIT_OPEN_THRESHOLD_S = 60.0
 BASE_COOLDOWN_S = 60.0
 MAX_COOLDOWN_S = 900.0
+KEY_TTL_S = 2 * 24 * 3600  # breaker state expires; a daily reset is the longest window
 PROBE_LEASE_S = 120
 
 Status = Literal["closed", "open", "half_open"]
@@ -67,6 +68,7 @@ class CircuitBreaker:
             await self._open(profile, min(st.cooldown_s * 2, MAX_COOLDOWN_S))
             return
         failures = await self.client.hincrby(self._key(profile), "failures", 1)
+        await self.client.expire(self._key(profile), KEY_TTL_S)
         if failures >= FAILURE_THRESHOLD and st.status == "closed":
             await self._open(profile, BASE_COOLDOWN_S)
 
@@ -85,6 +87,7 @@ class CircuitBreaker:
                 "failures": st.failures,
             },
         )
+        await self.client.expire(self._key(profile), KEY_TTL_S)
         await self.client.delete(f"{self._key(profile)}:probe")
 
     async def _open(self, profile: str, cooldown_s: float) -> None:
@@ -97,4 +100,5 @@ class CircuitBreaker:
                 "failures": 0,
             },
         )
+        await self.client.expire(self._key(profile), KEY_TTL_S)
         await self.client.delete(f"{self._key(profile)}:probe")

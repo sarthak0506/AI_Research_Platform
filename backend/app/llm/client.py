@@ -313,10 +313,21 @@ class LlmClient:
 
 
 def _retry_after(response: httpx.Response) -> float:
-    """The longest reset the provider reports, so a daily limit is not mistaken for a short one."""
-    resets = [
-        parse_duration_s(response.headers[h])
-        for h in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens")
-        if h in response.headers
-    ]
-    return max((r for r in resets if r is not None), default=0.0)
+    """Seconds until this provider will accept a request again.
+
+    ``retry-after`` is authoritative when present (Groq sends it on 429). Otherwise the reset of
+    the bucket that is actually empty is used: ``x-ratelimit-reset-requests`` is when the *daily*
+    request budget fully refills, so it applies only when no requests remain; a per-minute token
+    limit resets within seconds (``x-ratelimit-reset-tokens``).
+    """
+    headers = response.headers
+    if "retry-after" in headers and (wait := parse_duration_s(headers["retry-after"])) is not None:
+        return wait
+    resets: list[float] = []
+    for kind in ("requests", "tokens"):
+        reset = headers.get(f"x-ratelimit-reset-{kind}")
+        if reset is None or (seconds := parse_duration_s(reset)) is None:
+            continue
+        if headers.get(f"x-ratelimit-remaining-{kind}") == "0" or kind == "tokens":
+            resets.append(seconds)
+    return max(resets, default=0.0)

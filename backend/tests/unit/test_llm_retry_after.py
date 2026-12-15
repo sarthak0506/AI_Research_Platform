@@ -23,9 +23,39 @@ def test_unparseable_duration_is_none() -> None:
     assert parse_duration_s("") is None
 
 
-def test_retry_after_takes_the_longest_reset() -> None:
+def test_retry_after_header_is_authoritative() -> None:
+    # Live case 2026-12-15: a per-minute token 429 also carries the daily reset-requests header;
+    # taking the longest value opened the breaker for over an hour.
     response = httpx.Response(
-        429, headers={"retry-after": "8", "x-ratelimit-reset-requests": "2m59.56s"}
+        429,
+        headers={
+            "retry-after": "8",
+            "x-ratelimit-reset-requests": "2m59.56s",
+            "x-ratelimit-remaining-requests": "94",
+        },
     )
-    assert _retry_after(response) == pytest.approx(179.56)  # > 60 s: the breaker opens
+    assert _retry_after(response) == 8
     assert _retry_after(httpx.Response(429)) == 0
+
+
+def test_daily_reset_used_only_when_no_requests_remain() -> None:
+    exhausted = httpx.Response(
+        429,
+        headers={
+            "x-ratelimit-remaining-requests": "0",
+            "x-ratelimit-reset-requests": "2m59.56s",
+            "x-ratelimit-remaining-tokens": "5000",
+            "x-ratelimit-reset-tokens": "1s",
+        },
+    )
+    assert _retry_after(exhausted) == pytest.approx(179.56)  # > 60 s: the breaker opens
+    tokens_only = httpx.Response(
+        429,
+        headers={
+            "x-ratelimit-remaining-requests": "40",
+            "x-ratelimit-reset-requests": "14m24s",
+            "x-ratelimit-remaining-tokens": "0",
+            "x-ratelimit-reset-tokens": "7.66s",
+        },
+    )
+    assert _retry_after(tokens_only) == pytest.approx(7.66)  # short: no breaker

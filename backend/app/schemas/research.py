@@ -40,9 +40,11 @@ class ExtractedFinding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chunk_ref: str = Field(pattern=r"^C\d{1,3}$")
-    statement: str = Field(min_length=10, max_length=400)
+    # Lenient bounds: one over-long item must not invalidate the whole reply. The 300-character
+    # quote rule (spec §5.2) is enforced per finding in code, which drops only that finding.
+    statement: str = Field(min_length=10, max_length=800)
     kind: FindingKind
-    quote: str = Field(min_length=10, max_length=300)
+    quote: str = Field(min_length=10, max_length=1000)
     numbers: list[NumberMention] = Field(max_length=6)
     entities: list[str] = Field(max_length=8)
     time_context: str | None = Field(max_length=64)
