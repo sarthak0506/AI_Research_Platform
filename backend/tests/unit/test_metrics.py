@@ -1,5 +1,6 @@
 """Prometheus metrics: bounded labels, row hooks, and no public /metrics route."""
 
+import pytest
 from app.db.models import CacheLookup, Evaluation, GuardrailEvent
 from app.observability import metric_hooks, metrics
 
@@ -74,3 +75,47 @@ def test_api_has_no_public_metrics_route() -> None:
     settings = Settings(JWT_SECRET=secret, POSTGRES_APP_PASSWORD=secret, VALKEY_PASSWORD=secret)
     app = create_app(settings)
     assert "/metrics" not in {getattr(r, "path", "") for r in app.routes}
+
+
+class _FakeValkey:
+    def __init__(self, used: int, maxmemory: int, dlq: int) -> None:
+        self.used, self.maxmemory, self.dlq = used, maxmemory, dlq
+
+    async def info(self, section: str) -> dict[str, int]:
+        assert section == "memory"
+        return {"used_memory": self.used, "maxmemory": self.maxmemory}
+
+    async def xlen(self, key: str) -> int:
+        assert key.endswith(":dlq")
+        return self.dlq
+
+
+class _FakeQueue:
+    dlq = "jobs:dlq"
+
+    async def pending_count(self) -> int:
+        return 3
+
+
+class _FakeBreaker:
+    def __init__(self, states: dict[str, str]) -> None:
+        self.states = states
+
+    async def effective_status(self, profile: str) -> str:
+        return self.states[profile]
+
+
+@pytest.mark.asyncio
+async def test_sampler_sets_valkey_queue_and_breaker_gauges() -> None:
+    metrics.BREAKER_STATE.labels("sampled-a").set(metrics.BREAKER_CODES["open"])  # stale value
+    breaker = _FakeBreaker({"sampled-a": "closed", "sampled-b": "open"})
+    await metrics.sample_valkey(
+        _FakeValkey(900, 1000, 2), _FakeQueue(), breaker, ["sampled-a", "sampled-b"]
+    )
+    value = metrics.REGISTRY.get_sample_value
+    assert value("valkey_used_memory_bytes") == 900
+    assert value("valkey_maxmemory_bytes") == 1000
+    assert value("job_queue_pending") == 3
+    assert value("job_queue_dlq_length") == 2
+    assert value("llm_breaker_state", {"profile": "sampled-a"}) == 0  # Valkey wins over stale
+    assert value("llm_breaker_state", {"profile": "sampled-b"}) == 2

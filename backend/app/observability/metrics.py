@@ -6,6 +6,9 @@ Labels are bounded sets only (mode, status, alias, model, provider, stage, actio
 reason, profile): never a run id, user id, topic or URL.
 """
 
+from collections.abc import Iterable
+from typing import Any
+
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, start_http_server
 
 REGISTRY = CollectorRegistry(auto_describe=True)
@@ -79,6 +82,40 @@ BREAKER_STATE = Gauge(
     registry=REGISTRY,
 )
 BREAKER_CODES = {"closed": 0, "half_open": 1, "open": 2}
+RETRIEVED_CHUNKS_TOTAL = Counter(
+    "retrieved_chunks_total",
+    "Page chunks stored from fetched sources (denominator for the quarantine-rate alert)",
+    registry=REGISTRY,
+)
+VALKEY_USED_MEMORY_BYTES = Gauge(
+    "valkey_used_memory_bytes", "Valkey used_memory, sampled by the worker", registry=REGISTRY
+)
+VALKEY_MAXMEMORY_BYTES = Gauge(
+    "valkey_maxmemory_bytes",
+    "Valkey maxmemory (0: no limit), sampled by the worker",
+    registry=REGISTRY,
+)
+JOB_QUEUE_PENDING = Gauge(
+    "job_queue_pending", "Jobs delivered to a worker and not yet acknowledged", registry=REGISTRY
+)
+JOB_QUEUE_DLQ_LENGTH = Gauge(
+    "job_queue_dlq_length", "Jobs in the dead-letter stream", registry=REGISTRY
+)
+
+
+async def sample_valkey(
+    client: Any, queue: Any, breaker: Any = None, profiles: Iterable[str] = ()
+) -> None:
+    """Refresh the Valkey, job-queue and breaker gauges (the worker calls this every few seconds).
+    Breaker states are read from Valkey, the shared truth: a gauge set only on transitions would
+    stay "open" in a process that never saw the breaker close."""
+    for profile in profiles if breaker is not None else ():
+        BREAKER_STATE.labels(profile).set(BREAKER_CODES[await breaker.effective_status(profile)])
+    memory = await client.info("memory")
+    VALKEY_USED_MEMORY_BYTES.set(int(memory.get("used_memory", 0)))
+    VALKEY_MAXMEMORY_BYTES.set(int(memory.get("maxmemory", 0)))
+    JOB_QUEUE_PENDING.set(await queue.pending_count())
+    JOB_QUEUE_DLQ_LENGTH.set(await client.xlen(queue.dlq))
 
 
 def serve(port: int) -> None:

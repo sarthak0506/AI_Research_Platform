@@ -24,7 +24,7 @@ from app.core.config_files import ConfigError
 from app.core.errors import ApiError
 from app.db.models import SemanticCacheEntry, User
 from app.llm.aliases import LlmConfig, load_llm_config
-from app.observability.tracing import langfuse_trace_id
+from app.observability.tracing import langfuse_trace_url
 from app.services.admin import (
     ActiveRunOut,
     AdminService,
@@ -114,8 +114,9 @@ async def run_detail(
     if detail is None:
         raise ApiError(404, "Not found", "no such run")
     if settings.TRACING_ENABLED and settings.LANGFUSE_UI_URL:
-        trace = langfuse_trace_id(str(run_id))
-        detail.trace_url = f"{settings.LANGFUSE_UI_URL.rstrip('/')}/trace/{trace}"
+        detail.trace_url = langfuse_trace_url(
+            settings.LANGFUSE_UI_URL, settings.LANGFUSE_PROJECT_ID, str(run_id)
+        )
     return detail
 
 

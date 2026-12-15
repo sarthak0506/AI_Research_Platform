@@ -28,6 +28,12 @@ def langfuse_trace_id(run_id: str) -> str:
     return hashlib.sha256(f"researchos-run:{run_id}".encode()).hexdigest()[:32]
 
 
+def langfuse_trace_url(ui_url: str, project_id: str, run_id: str) -> str:
+    """Browser link to a run's trace, in the format the Langfuse SDK's ``get_trace_url`` builds:
+    ``{ui}/project/{project_id}/traces/{trace_id}``."""
+    return f"{ui_url.rstrip('/')}/project/{project_id}/traces/{langfuse_trace_id(run_id)}"
+
+
 def mask_content(*, data: Any, **_: Any) -> Any:
     """Langfuse ``mask`` hook: keep structure and numbers, blank every string."""
     if isinstance(data, str):

@@ -3,8 +3,11 @@ SHELL := /bin/bash
 
 COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+PROMETHEUS_IMAGE := prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+PROMTOOL = docker run --rm --network none -v "$$PWD/infrastructure/prometheus:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool $(PROMETHEUS_IMAGE)
+OBS_SERVICES := langfuse-db-init clickhouse minio langfuse-valkey langfuse-worker langfuse-web prometheus grafana
 
-.PHONY: web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
@@ -35,6 +38,8 @@ lint: ## Lint and format checks, secret scan, workflow lint, eslint + prettier (
 	uv run --project backend pre-commit run --all-files
 	cd frontend && npm run lint && npm run format:check
 	@if [ -d .github/workflows ]; then docker run --rm -v "$$PWD:/repo" -w /repo $(ACTIONLINT_IMAGE) -color; fi
+	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
+	$(PROMTOOL) test rules alerts.test.yml
 
 typecheck: ## mypy (strict) on backend/app and scripts; tsc on the UI
 	cd backend && uv run mypy
@@ -52,6 +57,18 @@ test: ## Unit and repo-consistency tests, and the UI's Vitest suite (no Docker n
 
 up: env-check ## Start the core stack and wait until healthy
 	$(COMPOSE) up -d --build --wait
+
+up-obs: env-check ## Core stack plus Langfuse, Prometheus and Grafana (Langfuse asks ~16 GB RAM, ~3 GB images)
+	$(COMPOSE) --profile core --profile observability up -d --build --wait
+
+up-metrics: ## Prometheus and Grafana only, next to a running core stack (light: no Langfuse)
+	$(COMPOSE) --profile core --profile observability up -d --wait prometheus grafana
+
+up-full: env-check ## Everything in the full profile (same services as up-obs)
+	$(COMPOSE) --profile full up -d --build --wait
+
+down-obs: ## Stop and remove the observability containers (their volumes are kept)
+	$(COMPOSE) --profile core --profile observability rm -sf $(OBS_SERVICES)
 
 down: ## Stop the stack (data volumes are kept)
 	$(COMPOSE) down

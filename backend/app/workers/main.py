@@ -7,6 +7,7 @@ import signal
 import socket
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import structlog
@@ -39,6 +40,7 @@ from app.workflows.graph import build_graph, open_checkpointer
 from app.workflows.runner import ResearchJobHandler
 
 log = structlog.get_logger(__name__)
+METRICS_SAMPLE_S = 15
 EXPIRE_SWEEP_S = 600
 
 
@@ -127,11 +129,29 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
         Path("/tmp/worker-ready").touch()  # noqa: S108 - container-local healthcheck marker
         log.info("worker_started", consumer=consumer, providers=enabled)
         sweeper = asyncio.create_task(_expire_awaiting(deps, stop))
+        sampler = asyncio.create_task(_sample_metrics(deps, valkey, queue, stop))
         await worker.run_forever(stop)
         await sweeper
+        await sampler
     await asyncio.to_thread(tracer.flush)  # send buffered spans before the process exits
     await valkey.aclose()
     await engine.dispose()
+
+
+async def _sample_metrics(
+    deps: GraphDeps, valkey: Any, queue: JobQueue, stop: asyncio.Event
+) -> None:
+    """Valkey memory, queue depth and breaker states for Prometheus (alerts: memory near max,
+    DLQ not empty, breaker open)."""
+    while not stop.is_set():
+        try:
+            await metrics.sample_valkey(
+                valkey, queue, deps.llm.breaker, deps.llm.config.models.keys()
+            )
+        except Exception as exc:  # a Valkey blip must not stop the worker
+            log.warning("metrics_sample_failed", error=type(exc).__name__)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=METRICS_SAMPLE_S)
 
 
 async def _expire_awaiting(deps: GraphDeps, stop: asyncio.Event) -> None:

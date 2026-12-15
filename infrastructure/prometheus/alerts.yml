@@ -1,0 +1,62 @@
+# Alerts (plan T9.4). Valkey, queue and breaker gauges are sampled by the worker every 15 s,
+# so those rules read job="worker" (the API process exports the same names, unsampled).
+# Shown in the Prometheus UI (Alerts tab); no Alertmanager is configured, so
+# nothing is sent anywhere. Unit tests: alerts.test.yml (`make lint` runs promtool on both).
+groups:
+  - name: researchos
+    rules:
+      - alert: RetrievedChunkQuarantineRateHigh
+        # Fleet-wide share over 30 minutes, not per run: a per-run label would make one time
+        # series per run. The admin Guardrails page shows events per run. Needs 20+ chunks so
+        # that one bad page in a tiny run does not fire it.
+        expr: |
+          sum(increase(guardrail_events_total{stage="retrieved", action="quarantine"}[30m]))
+            / sum(increase(retrieved_chunks_total[30m])) > 0.10
+          and sum(increase(retrieved_chunks_total[30m])) >= 20
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 10% of retrieved page chunks were quarantined in the last 30 minutes
+          description: >-
+            A search source may be serving pages with injected instructions. Check
+            /admin/guardrails (stage "retrieved") for the sources involved.
+
+      - alert: ValkeyMemoryNearMax
+        expr: |
+          max(valkey_used_memory_bytes{job="worker"}) / max(valkey_maxmemory_bytes{job="worker"}) > 0.90
+          and max(valkey_maxmemory_bytes{job="worker"}) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Valkey is above 90% of maxmemory
+          description: >-
+            Keys with a TTL are being evicted (volatile-lru); the job queue and run state have
+            no TTL and are kept, but new writes fail once memory is full. Raise VALKEY_MAXMEMORY
+            or check /admin/system for key counts by prefix.
+
+      - alert: LlmBreakerOpen
+        expr: max by (profile) (llm_breaker_state{job="worker"}) == 2
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Circuit breaker open for model profile {{ $labels.profile }}"
+          description: >-
+            Calls skip this model and use the alias's fallbacks until the cool-down ends. See
+            /admin/gateway for recent errors and quota.
+
+      - alert: DeadLetterQueueNotEmpty
+        expr: max(job_queue_dlq_length{job="worker"}) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} research job(s) in the dead-letter queue"
+          description: >-
+            A job failed on every delivery; its run was marked failed. Inspect the stream
+            <jobs stream>:dlq in Valkey and the worker logs.
+
+      - alert: MetricsTargetDown
+        expr: up{job=~"api|worker"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} metrics target {{ $labels.instance }} is down"

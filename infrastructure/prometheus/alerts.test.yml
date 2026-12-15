@@ -1,0 +1,114 @@
+# promtool unit tests for alerts.yml: each alert fires on the condition and stays quiet below it.
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: quarantine rate above 10% fires
+    interval: 1m
+    input_series:
+      - series: 'guardrail_events_total{stage="retrieved", action="quarantine"}'
+        values: "0+3x40"     # 3 per minute
+      - series: retrieved_chunks_total
+        values: "0+20x40"    # 20 per minute: 15%
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: RetrievedChunkQuarantineRateHigh
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: More than 10% of retrieved page chunks were quarantined in the last 30 minutes
+              description: >-
+                A search source may be serving pages with injected instructions. Check
+                /admin/guardrails (stage "retrieved") for the sources involved.
+
+  - name: quarantine rate at 5% stays quiet
+    interval: 1m
+    input_series:
+      - series: 'guardrail_events_total{stage="retrieved", action="quarantine"}'
+        values: "0+1x40"
+      - series: retrieved_chunks_total
+        values: "0+20x40"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: RetrievedChunkQuarantineRateHigh
+        exp_alerts: []
+
+  - name: too few chunks to judge stays quiet
+    interval: 1m
+    input_series:
+      - series: 'guardrail_events_total{stage="retrieved", action="quarantine"}'
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+      - series: retrieved_chunks_total
+        values: "0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: RetrievedChunkQuarantineRateHigh
+        exp_alerts: []
+
+  - name: valkey memory near max
+    interval: 1m
+    input_series:
+      - series: valkey_used_memory_bytes{job="worker", instance="w1"}
+        values: "950x20"
+      - series: valkey_maxmemory_bytes{job="worker", instance="w1"}
+        values: "1000x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ValkeyMemoryNearMax
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Valkey is above 90% of maxmemory
+              description: >-
+                Keys with a TTL are being evicted (volatile-lru); the job queue and run state
+                have no TTL and are kept, but new writes fail once memory is full. Raise
+                VALKEY_MAXMEMORY or check /admin/system for key counts by prefix.
+
+  - name: valkey without a memory limit stays quiet
+    interval: 1m
+    input_series:
+      - series: valkey_used_memory_bytes{job="worker", instance="w1"}
+        values: "950x20"
+      - series: valkey_maxmemory_bytes{job="worker", instance="w1"}
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ValkeyMemoryNearMax
+        exp_alerts: []
+
+  - name: open breaker fires per profile, closed does not
+    interval: 1m
+    input_series:
+      - series: llm_breaker_state{profile="groq-large", job="worker", instance="w1"}
+        values: "2x5"
+      - series: llm_breaker_state{profile="groq-small", job="worker", instance="w1"}
+        values: "0x5"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: LlmBreakerOpen
+        exp_alerts:
+          - exp_labels: { severity: warning, profile: groq-large }
+            exp_annotations:
+              summary: Circuit breaker open for model profile groq-large
+              description: >-
+                Calls skip this model and use the alias's fallbacks until the cool-down ends.
+                See /admin/gateway for recent errors and quota.
+
+  - name: dead-letter queue
+    interval: 1m
+    input_series:
+      - series: job_queue_dlq_length{job="worker", instance="w1"}
+        values: "0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DeadLetterQueueNotEmpty
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DeadLetterQueueNotEmpty
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: 1 research job(s) in the dead-letter queue
+              description: >-
+                A job failed on every delivery; its run was marked failed. Inspect the stream
+                <jobs stream>:dlq in Valkey and the worker logs.

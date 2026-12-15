@@ -1,4 +1,5 @@
-# ResearchOS local stack. Profiles: core (daily dev); observability and full arrive in later phases.
+# ResearchOS local stack. Profiles: core (daily dev), observability (Langfuse, Prometheus,
+# Grafana), full (both), test (the test runner).
 # Rules: no service loads the whole .env (each lists only what it needs); images pinned by digest;
 # datastores are never published; host ports bind to 127.0.0.1.
 name: researchos
@@ -124,6 +125,11 @@ services:
     profiles: ["core", "full"]
     environment:
       METRICS_PORT: "9100"   # Prometheus scrape port, container-internal only (never published)
+      TRACING_ENABLED: ${TRACING_ENABLED}   # the API only builds trace links; the worker traces
+      LANGFUSE_PROJECT_ID: ${LANGFUSE_PROJECT_ID}
+      LANGFUSE_UI_URL: ${LANGFUSE_UI_URL}
+      GRAFANA_UI_URL: ${GRAFANA_UI_URL}
+      PROMETHEUS_UI_URL: ${PROMETHEUS_UI_URL}
       APP_ENV: ${APP_ENV}
       APP_NAME: ${APP_NAME}
       LOG_LEVEL: ${LOG_LEVEL}
@@ -270,6 +276,11 @@ services:
     command: ["python", "-m", "app.workers.main"]
     environment:
       METRICS_PORT: "9100"   # Prometheus scrape port, container-internal only (never published)
+      TRACING_ENABLED: ${TRACING_ENABLED}   # true only with the observability profile running
+      LANGFUSE_HOST: ${LANGFUSE_HOST}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_MASK_CONTENT: ${LANGFUSE_MASK_CONTENT}
       APP_ENV: ${APP_ENV}
       APP_NAME: ${APP_NAME}
       LOG_LEVEL: ${LOG_LEVEL}
@@ -416,11 +427,230 @@ services:
       migrate: { condition: service_completed_successfully }
     restart: "no"
 
+
+  # ---------- observability profile (`make up-obs`; `make up-metrics` for Prometheus + Grafana only)
+  # Langfuse v4 self-hosted, per its reference compose file: web + worker, ClickHouse, MinIO
+  # (S3 for event payloads) and its own Valkey (noeviction: Langfuse's queues must never be
+  # evicted). Langfuse uses its own database and role in the shared Postgres.
+
+  langfuse-db-init:
+    image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    profiles: ["observability", "full"]
+    command: ["sh", "/init/langfuse-db.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      LANGFUSE_DB_NAME: ${LANGFUSE_DB_NAME}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD}
+    volumes:
+      - ./infrastructure/postgres/langfuse-db.sh:/init/langfuse-db.sh:ro
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  clickhouse:
+    <<: *restart
+    image: clickhouse/clickhouse-server:26.3.62.3@sha256:de3e47c64078aa196dae2349e048fc98ba81947f651f5c20e06e46baea8ae40a
+    profiles: ["observability", "full"]
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+    networks: [observability]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  minio:
+    <<: *restart
+    image: cgr.dev/chainguard/minio:latest@sha256:f6ecf956e424c4c2e1fc441a1066a49bf6fc941712572799185bc9670a595990
+    profiles: ["observability", "full"]
+    entrypoint: sh
+    command: ["-c", "mkdir -p /data/langfuse && minio server --address :9000 --console-address :9001 /data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio-data:/data
+    networks: [observability]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  langfuse-valkey:
+    <<: *restart
+    image: valkey/valkey:9.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    profiles: ["observability", "full"]
+    command:
+      - valkey-server
+      - --requirepass
+      - ${LANGFUSE_VALKEY_PASSWORD}
+      - --maxmemory-policy
+      - noeviction
+      - --appendonly
+      - "yes"
+    environment:
+      LANGFUSE_VALKEY_PASSWORD: ${LANGFUSE_VALKEY_PASSWORD}
+    volumes:
+      - langfuse-valkey-data:/data
+    networks: [observability]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli --no-auth-warning -a \"$${LANGFUSE_VALKEY_PASSWORD}\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  langfuse-worker:
+    <<: *restart
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.99.0@sha256:973218e5588f79a87ba9a52d4bda92e921cc72399d2804bf102db30a5f121103
+    profiles: ["observability", "full"]
+    environment: &langfuse-env
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD}@postgres:5432/${LANGFUSE_DB_NAME}
+      SALT: ${LANGFUSE_SALT}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
+      NEXTAUTH_URL: ${NEXTAUTH_URL}
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: langfuse-valkey
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_VALKEY_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      LANGFUSE_S3_BATCH_EXPORT_ENABLED: "false"
+    networks: [backend, observability]
+    depends_on:
+      langfuse-db-init: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+      minio: { condition: service_healthy }
+      langfuse-valkey: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3030/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  langfuse-web:
+    <<: *restart
+    image: docker.langfuse.com/langfuse/langfuse:4.99.0@sha256:fe8515dcdbf7c3bc75ac5a48d644e76aad925f843c532cf30ffb381843896eed
+    profiles: ["observability", "full"]
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      AUTH_DISABLE_SIGNUP: "true"
+      # Headless setup: one org, one project with the keys from .env, one admin user. The
+      # worker's LANGFUSE_PUBLIC_KEY/SECRET_KEY then work without visiting the UI first.
+      LANGFUSE_INIT_ORG_ID: researchos
+      LANGFUSE_INIT_ORG_NAME: ResearchOS
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_PROJECT_ID}
+      LANGFUSE_INIT_PROJECT_NAME: ResearchOS
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL}
+      LANGFUSE_INIT_USER_NAME: Admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD}
+    ports:
+      - "127.0.0.1:${LANGFUSE_PORT}:3000"
+    networks: [backend, observability, obs-edge]   # backend: the worker sends traces here
+    depends_on:
+      langfuse-worker: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/public/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  prometheus:
+    <<: *restart
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    profiles: ["observability", "full"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB   # low-disk default; raise it on a bigger machine
+    volumes:
+      - ./infrastructure/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT}:9090"
+    networks: [backend, observability, obs-edge]   # backend: scrapes api:9100 and worker:9100
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    <<: *restart
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    profiles: ["observability", "full"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: ${GRAFANA_UI_URL}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_THEME: dark   # the dashboard's colours are the palette's dark steps
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT}:3000"
+    networks: [observability, obs-edge]
+    depends_on:
+      prometheus: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
 networks:
   backend:
     internal: true
   egress: {}
   edge: {}
+  observability:   # Langfuse internals, Prometheus and Grafana
+    internal: true
+  obs-edge: {}     # only to publish the three observability UIs on 127.0.0.1
   web:   # the UI proxy and the API only; fixed addresses so the API can trust the proxy
     ipam:
       config:
@@ -433,3 +663,9 @@ volumes:
   gateway-data: {}
   hf-cache: {}
   exports: {}
+  clickhouse-data: {}
+  clickhouse-logs: {}
+  minio-data: {}
+  langfuse-valkey-data: {}
+  prometheus-data: {}
+  grafana-data: {}

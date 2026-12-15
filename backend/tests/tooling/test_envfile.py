@@ -73,6 +73,19 @@ def test_cli_generate_appends_keys_missing_from_env(tmp_path: Path) -> None:
     assert re.fullmatch(r"[0-9a-f]{64}", values["NEW"])
 
 
+def test_cli_generate_fills_placeholders_the_example_now_generates(tmp_path: Path) -> None:
+    example = tmp_path / ".env.example"
+    env = tmp_path / ".env"
+    env.write_text("KEY=__FROM_SOME_UI__  # note\nOWN=my-value\nOTHER=__FROM_PROVIDER__\n")
+    example.write_text("KEY=__GENERATE:pk-__\nOWN=__GENERATE__\nOTHER=__FROM_PROVIDER__\n")
+    assert _run("generate", "--env", str(env), "--example", str(example)).returncode == 0
+    values = parse_env(env.read_text())
+    assert re.fullmatch(r"pk-[0-9a-f]{64}", values["KEY"])
+    assert values["OWN"] == "my-value"  # a filled-in value is never replaced
+    assert values["OTHER"] == "__FROM_PROVIDER__"  # still the user's to fill in
+    assert "# note" in env.read_text()
+
+
 def test_cli_generate_never_prints_values(tmp_path: Path) -> None:
     example = tmp_path / ".env.example"
     example.write_text("SECRET_ONE=__GENERATE__\n")

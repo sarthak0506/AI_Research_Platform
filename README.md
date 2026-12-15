@@ -4,7 +4,7 @@ Local-first, multi-agent research platform: four LangGraph agents (Search → Su
 into a cited, fact-checked report, behind guardrails, an LLM gateway (Groq primary; OpenAI and Gemma fallbacks), memory, a scoped
 semantic cache, evaluation and observability.
 
-**Status:** Phase 0 complete; Phase 1 core (API, auth, job queue, worker, run events) and the Phase 2 LLM client layer implemented — see [docs/progress/](docs/progress/).
+**Status:** Phases 0–9 built and tested; live gaps and pending work are listed per phase in [docs/progress/](docs/progress/). Phases 10–11 are next.
 Design: [docs/plan/README.md](docs/plan/README.md) · Phase plans: [docs/superpowers/plans/](docs/superpowers/plans/)
 
 ## Quickstart
@@ -37,6 +37,16 @@ make e2e-down     # removes that stack and its data (the shared model cache is k
 make openapi      # regenerate frontend/openapi.json and the UI's TypeScript types after API changes
 ```
 
+### Admin and observability
+
+- Admin UI: http://127.0.0.1:15173/admin, for the `admin` role. `security_analyst` sees Guardrails only.
+- Metrics: the API and worker expose Prometheus metrics on port 9100 inside the Compose network only.
+- `make up-metrics` starts Prometheus (http://127.0.0.1:19090, with an Alerts tab) and Grafana
+  (http://127.0.0.1:13002, login `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`; dashboard "ResearchOS overview").
+- `make up-obs` also starts Langfuse (http://127.0.0.1:13001, login `LANGFUSE_ADMIN_EMAIL` /
+  `LANGFUSE_ADMIN_PASSWORD`). Then set `TRACING_ENABLED=true` in `.env` and run `make up`. Traces carry no prompt
+  or report text while `LANGFUSE_MASK_CONTENT=true`.
+
 API docs (Swagger): http://127.0.0.1:18000/docs · log in as `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` from `.env`.
 Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GATEWAY_ADMIN_PASSWORD` from `.env`).
 
@@ -51,6 +61,9 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 | `web-deps` / `openapi` | Install UI dependencies / regenerate the UI's API types |
 | `e2e-up` / `e2e` / `e2e-down` | End-to-end stack (stub LLM gateway, fixture pages) / Playwright suite / remove it |
 | `up` / `down` / `ps` / `logs s=<service>` | Manage the core stack |
+| `up-metrics` | Prometheus and Grafana next to the running core stack (light; no Langfuse) |
+| `up-obs` / `up-full` | Core stack plus Langfuse, Prometheus and Grafana (Langfuse asks ~16 GB RAM, ~3 GB of images) |
+| `down-obs` | Stop and remove the observability containers (volumes kept) |
 | `compose-check` | Validate `docker-compose.yml` against `.env.example` |
 | `smoke` / `smoke-live` | Tests against the running stack / live Groq checks |
 | `llm-check` | One real planner call through the gateway; `make llm-check TOPIC="..."` |
@@ -81,6 +94,7 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 | 6 Evaluation | Built and tested; golden-topic regression and judge calibration pending ([report](docs/progress/phase-6.md)) |
 | 7 Memory & cache | Private semantic cache and short-term memory built and tested; no live cache hit yet ([report](docs/progress/phase-7.md)) |
 | 8 Product UI & exports | Built; 20/20 end-to-end tests pass on the real stack with a stub LLM ([report](docs/progress/phase-8.md)) |
-| 9–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
+| 9 Admin UI & observability | Built and tested; Prometheus and Grafana verified live; Langfuse configured but not yet run live (disk) ([report](docs/progress/phase-9.md)) |
+| 10–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.

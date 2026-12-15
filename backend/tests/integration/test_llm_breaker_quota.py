@@ -82,6 +82,22 @@ async def test_cooldown_doubles_and_caps(valkey: Valkey, unique: str) -> None:
     assert cooldowns == [60, 120, 240, 480, 900, 900]
 
 
+async def test_effective_status_sees_an_expired_open_as_half_open(
+    valkey: Valkey, unique: str
+) -> None:
+    """What the metrics sampler reports: open until the cool-down ends, then half open."""
+    clock = Clock(START)
+    cb = CircuitBreaker(valkey, clock)
+    assert await cb.effective_status(unique) == "closed"
+    await cb.open_until(unique, START + 120)
+    assert await cb.effective_status(unique) == "open"
+    clock.now = START + 121
+    assert await cb.effective_status(unique) == "half_open"
+    assert (await cb.state(unique)).status == "open"  # reading never changes the breaker
+    await cb.record_success(unique)
+    assert await cb.effective_status(unique) == "closed"
+
+
 async def test_half_open_single_probe_shared_between_instances(valkey: Valkey, unique: str) -> None:
     clock = Clock(START)
     a, b = CircuitBreaker(valkey, clock), CircuitBreaker(valkey, clock)

@@ -27,6 +27,7 @@ from app.guardrails.tools import (
     host_of,
     refusal_rows,
 )
+from app.observability import metrics
 from app.research.credibility import SourceMeta, score_credibility
 from app.tools.extract import chunk_text, extract_text
 from app.tools.fetch import FetchRefused
@@ -183,6 +184,7 @@ async def _store(
             .on_conflict_do_nothing()
         )
         await session.commit()
+    metrics.RETRIEVED_CHUNKS_TOTAL.inc(len(chunks))
     return source_id
 
 

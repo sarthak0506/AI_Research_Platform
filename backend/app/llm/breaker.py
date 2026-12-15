@@ -49,6 +49,13 @@ class CircuitBreaker:
             open_until=float(raw.get("open_until", 0)),
         )
 
+    async def effective_status(self, profile: str) -> Status:
+        """What the next call would see: an open breaker whose cool-down is over is half open."""
+        st = await self.state(profile)
+        if st.status == "open" and self.clock() >= st.open_until:
+            return "half_open"
+        return st.status
+
     async def allow(self, profile: str) -> bool:
         st = await self.state(profile)
         if st.status == "closed":

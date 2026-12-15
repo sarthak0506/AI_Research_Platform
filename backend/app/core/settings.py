@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     LANGFUSE_MASK_CONTENT: bool = True
     # Browser URLs for links on the admin System page; empty hides a link
     LANGFUSE_UI_URL: str = ""
+    LANGFUSE_PROJECT_ID: str = "researchos"  # created headlessly by the local Langfuse
     GRAFANA_UI_URL: str = ""
     PROMETHEUS_UI_URL: str = ""
     RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)

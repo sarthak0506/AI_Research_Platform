@@ -15,6 +15,7 @@ from app.observability.tracing import (
     Tracer,
     build_tracer,
     langfuse_trace_id,
+    langfuse_trace_url,
     mask_content,
 )
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -195,3 +196,8 @@ def test_trace_id_is_w3c_and_stable() -> None:
     assert tid == langfuse_trace_id("abc")
     assert len(tid) == 32
     assert int(tid, 16) > 0
+
+
+def test_trace_url_uses_the_sdk_format() -> None:
+    url = langfuse_trace_url("http://localhost:13001/", "researchos", "run-1")
+    assert url == f"http://localhost:13001/project/researchos/traces/{langfuse_trace_id('run-1')}"

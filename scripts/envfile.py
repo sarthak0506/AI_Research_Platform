@@ -94,9 +94,27 @@ def _missing_lines(env_text: str, example_text: str) -> list[str]:
     return lines
 
 
+def adopt_generated_placeholders(env_text: str, example_text: str) -> str:
+    """A key still holding a ``__FROM_…__`` placeholder in .env, which .env.example now
+    generates (``__GENERATE…__``), takes the example's placeholder so it gets generated.
+    Values the user filled in are never touched."""
+    example = parse_env(example_text)
+    out: list[str] = []
+    for line in env_text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        match = _LINE.match(body)
+        if match and _FROM.match(match.group("value")):
+            target = example.get(match.group("key"), "")
+            if _GENERATE.match(target):
+                line = f"{match.group('key')}={target}{match.group('rest')}" + line[len(body) :]
+        out.append(line)
+    return "".join(out)
+
+
 def cmd_generate(env_path: Path, example_path: Path) -> int:
     example_text = example_path.read_text()
     env_text = env_path.read_text() if env_path.exists() else example_text
+    env_text = adopt_generated_placeholders(env_text, example_text)
     additions = _missing_lines(env_text, example_text)
     if additions:
         if env_text and not env_text.endswith("\n"):

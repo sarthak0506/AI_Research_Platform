@@ -55,8 +55,8 @@ def test_dockerignore_excludes_env(repo_root: Path) -> None:
 
 def test_datastores_are_not_published(repo_root: Path) -> None:
     services = _services(repo_root)
-    assert "ports" not in services["postgres"]
-    assert "ports" not in services["valkey"]
+    internal = ["postgres", "valkey", "clickhouse", "minio", "langfuse-valkey", "langfuse-worker"]
+    assert [name for name in internal if "ports" in services[name]] == []
 
 
 def test_published_ports_bind_to_localhost(repo_root: Path) -> None:
@@ -82,11 +82,78 @@ def test_compose_variables_exist_in_env_example(repo_root: Path) -> None:
     assert used - keys == set()
 
 
-def test_services_are_in_core_profile(repo_root: Path) -> None:
-    # The test runner is the only service outside `core` (profile `test`, `make integration`).
-    services = _services(repo_root).items()
-    missing = [n for n, s in services if not {"core", "test"} & set(s.get("profiles", []))]
-    assert missing == []
+OBSERVABILITY = {
+    "langfuse-db-init",
+    "clickhouse",
+    "minio",
+    "langfuse-valkey",
+    "langfuse-worker",
+    "langfuse-web",
+    "prometheus",
+    "grafana",
+}
+
+
+def test_every_service_is_in_core_or_observability(repo_root: Path) -> None:
+    """core: the app; observability: Langfuse, Prometheus, Grafana; full: both; test: the runner."""
+    for name, service in _services(repo_root).items():
+        profiles = set(service.get("profiles", []))
+        if name == "tests":
+            assert profiles == {"test"}
+        elif name in OBSERVABILITY:
+            assert profiles == {"observability", "full"}, name
+        else:
+            assert profiles == {"core", "full"}, name
+
+
+def test_observability_network_is_internal(repo_root: Path) -> None:
+    networks = _compose(repo_root)["networks"]
+    assert networks["observability"]["internal"] is True
+    services = _services(repo_root)
+    published = {n for n, s in services.items() if "obs-edge" in s.get("networks", [])}
+    assert published == {"langfuse-web", "prometheus", "grafana"}  # the three UIs only
+
+
+def test_observability_uis_bind_localhost(repo_root: Path) -> None:
+    services = _services(repo_root)
+    for name in ("langfuse-web", "prometheus", "grafana"):
+        assert [str(p).split(":")[0] for p in services[name]["ports"]] == ["127.0.0.1"], name
+
+
+def test_langfuse_valkey_never_evicts(repo_root: Path) -> None:
+    command = _services(repo_root)["langfuse-valkey"]["command"]
+    assert command[command.index("--maxmemory-policy") + 1] == "noeviction"
+
+
+def test_app_valkey_keeps_volatile_lru(repo_root: Path) -> None:
+    conf = (repo_root / "infrastructure/valkey/valkey.conf").read_text()
+    assert "maxmemory-policy volatile-lru" in conf
+
+
+def test_langfuse_phones_home_off_and_signup_closed(repo_root: Path) -> None:
+    services = _services(repo_root)
+    web = services["langfuse-web"]["environment"]
+    assert services["langfuse-worker"]["environment"]["TELEMETRY_ENABLED"] == "false"
+    assert web["TELEMETRY_ENABLED"] == "false"
+    assert web["AUTH_DISABLE_SIGNUP"] == "true"
+    grafana = services["grafana"]["environment"]
+    assert grafana["GF_USERS_ALLOW_SIGN_UP"] == "false"
+    assert grafana["GF_ANALYTICS_REPORTING_ENABLED"] == "false"
+
+
+def test_langfuse_uses_its_own_database_role(repo_root: Path) -> None:
+    env = _services(repo_root)["langfuse-worker"]["environment"]
+    assert env["DATABASE_URL"].startswith("postgresql://langfuse:")
+    script = (repo_root / "infrastructure/postgres/langfuse-db.sh").read_text()
+    assert "%L" in script  # the password is quoted by format(), never pasted into SQL
+
+
+def test_tracing_is_off_and_masked_by_default(repo_root: Path) -> None:
+    example = parse_env((repo_root / ".env.example").read_text())
+    assert example["TRACING_ENABLED"] == "false"
+    assert example["LANGFUSE_MASK_CONTENT"] == "true"
+    worker = _services(repo_root)["worker"]["environment"]
+    assert worker["LANGFUSE_MASK_CONTENT"] == "${LANGFUSE_MASK_CONTENT}"
 
 
 def test_egress_members_match_spec(repo_root: Path) -> None:
