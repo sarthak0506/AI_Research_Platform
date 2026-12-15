@@ -4,7 +4,7 @@ Local-first, multi-agent research platform: four LangGraph agents (Search → Su
 into a cited, fact-checked report, behind guardrails, an LLM gateway (Groq primary; OpenAI and Gemma fallbacks), memory, a scoped
 semantic cache, evaluation and observability.
 
-**Status:** Phases 0–9 built and tested; live gaps and pending work are listed per phase in [docs/progress/](docs/progress/). Phases 10–11 are next.
+**Status:** Phases 0–10 built and tested; live gaps and pending work are listed per phase in [docs/progress/](docs/progress/). Phase 11 is next.
 Design: [docs/plan/README.md](docs/plan/README.md) · Phase plans: [docs/superpowers/plans/](docs/superpowers/plans/)
 
 ## Quickstart
@@ -57,7 +57,7 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 | `setup` | `secrets` + `sync` + `hooks` + `web-deps` |
 | `secrets` | Create `.env` from `.env.example`; fill `__GENERATE__` values; never overwrites existing values |
 | `env-check` | Report missing keys, ungenerated secrets and values you still need to fill in |
-| `lint` / `typecheck` / `test` | pre-commit hooks, actionlint, eslint, prettier / mypy strict, tsc / backend unit and repo tests, Vitest (same as CI) |
+| `lint` / `typecheck` / `test` | pre-commit hooks, actionlint, eslint, prettier / mypy strict, tsc / backend unit and repo tests, security-eval runner tests, Vitest (same as CI) |
 | `web-deps` / `openapi` | Install UI dependencies / regenerate the UI's API types |
 | `e2e-up` / `e2e` / `e2e-down` | End-to-end stack (stub LLM gateway, fixture pages) / Playwright suite / remove it |
 | `up` / `down` / `ps` / `logs s=<service>` | Manage the core stack |
@@ -68,6 +68,8 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 | `smoke` / `smoke-live` | Tests against the running stack / live Groq checks |
 | `llm-check` | One real planner call through the gateway; `make llm-check TOPIC="..."` |
 | `integration` | Tests that run inside the Compose network against real services |
+| `security-eval` | Isolated security evaluation: starts the separate `researchos-sec` project (throw-away secrets, internal network only, no LLM), runs the suite, deletes the stack, then runs `security-import` |
+| `security-import` / `security-down` | Post new results files to the main API (needs `make up`) / remove an interrupted security stack |
 | `reset` | Delete all ResearchOS data volumes (asks first) |
 
 ## Layout
@@ -76,8 +78,9 @@ Gateway dashboard: http://127.0.0.1:18080 (login `GATEWAY_ADMIN_USERNAME` / `GAT
 backend/      Python 3.12 project (uv): app/ (api, core, db, services, workers, observability), migrations/, tests/
 frontend/     React UI (Vite, TypeScript); e2e/ holds the Playwright suite
 config/       versioned settings: llm.yaml (model aliases), research_modes.yaml; ${VAR}s come from .env
-infrastructure/  postgres init, valkey.conf, searxng settings, Bifrost gateway config
-scripts/      envfile.py (secrets / .env check)
+infrastructure/  postgres init, valkey.conf, searxng settings, Bifrost gateway config, compose/security.yml
+security-evaluation/  the isolated security-eval runner (own uv project; PyRIT is an optional extra)
+scripts/      envfile.py (secrets / .env check), security_env.py, security_import.py
 docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phase plans)
 ```
 
@@ -95,6 +98,7 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 | 7 Memory & cache | Private semantic cache and short-term memory built and tested; no live cache hit yet ([report](docs/progress/phase-7.md)) |
 | 8 Product UI & exports | Built; 20/20 end-to-end tests pass on the real stack with a stub LLM ([report](docs/progress/phase-8.md)) |
 | 9 Admin UI & observability | Built and tested; Prometheus and Grafana verified live; Langfuse configured but not yet run live (disk) ([report](docs/progress/phase-9.md)) |
-| 10–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
+| 10 Security evaluation | Built and tested; one live isolated run (20 benign controls, no false positives). Attack cases need licence-checked datasets you choose ([report](docs/progress/phase-10.md)) |
+| 11 Hardening & release | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.

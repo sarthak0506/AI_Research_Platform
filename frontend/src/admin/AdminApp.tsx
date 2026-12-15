@@ -16,6 +16,8 @@ import { Models } from "@/dashboards/Models";
 import { Overview } from "@/dashboards/Overview";
 import { RunDetail } from "@/dashboards/RunDetail";
 import { Runs } from "@/dashboards/Runs";
+import { Security } from "@/dashboards/Security";
+import { SecurityRunDetail } from "@/dashboards/SecurityRunDetail";
 import { System } from "@/dashboards/System";
 import { Users } from "@/dashboards/Users";
 import { useAuth } from "@/services/auth";
@@ -29,6 +31,7 @@ export const ADMIN_NAV: { to: string; label: string; roles: Role[] }[] = [
     { to: "/admin/gateway", label: "Gateway", roles: ["admin"] },
     { to: "/admin/memory", label: "Memory & cache", roles: ["admin"] },
     { to: "/admin/guardrails", label: "Guardrails", roles: ["admin", "security_analyst"] },
+    { to: "/admin/security", label: "Security evaluation", roles: ["admin", "security_analyst"] },
     { to: "/admin/evaluations", label: "Evaluations", roles: ["admin"] },
     { to: "/admin/models", label: "Models", roles: ["admin"] },
     { to: "/admin/users", label: "Users", roles: ["admin"] },
@@ -126,6 +129,8 @@ export default function AdminApp() {
                 <Route path="gateway" element={page(<Gateway />)} />
                 <Route path="memory" element={page(<Memory />)} />
                 <Route path="guardrails" element={<Guardrails />} />
+                <Route path="security" element={<Security />} />
+                <Route path="security/:runId" element={<SecurityRunDetail />} />
                 <Route path="evaluations" element={page(<Evaluations />)} />
                 <Route path="models" element={page(<Models />)} />
                 <Route path="users" element={page(<Users />)} />

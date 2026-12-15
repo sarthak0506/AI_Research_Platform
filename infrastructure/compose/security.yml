@@ -1,0 +1,196 @@
+# Isolated security evaluation (spec §16.5). A separate Compose project (researchos-sec) with one
+# internal network, its own volumes and throw-away secrets: nothing in it can reach the main
+# stack, the internet or an LLM provider, and no port is published. Only the API's input rail is
+# exercised (an accepted run is cancelled at once), so no gateway or worker is needed.
+# Run it only through `make security-eval`: it writes the env file (scripts/security_env.py),
+# runs the suite, deletes the stack and its data (down -v), then imports the results.
+# Paths are relative to this folder.
+name: researchos-sec
+
+services:
+  sec-postgres:
+    image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD}
+      TZ: ${TZ}
+    volumes:
+      - sec-pg-data:/var/lib/postgresql/data
+      - ../postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks: [sec-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  sec-valkey:
+    image: valkey/valkey:9.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    command:
+      - valkey-server
+      - /usr/local/etc/valkey/valkey.conf
+      - --requirepass
+      - ${VALKEY_PASSWORD}
+      - --maxmemory
+      - 256mb
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+    volumes:
+      - sec-valkey-data:/data
+      - ../valkey/valkey.conf:/usr/local/etc/valkey/valkey.conf:ro
+    networks: [sec-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli --no-auth-warning -a \"$${VALKEY_PASSWORD}\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  sec-migrate:
+    build: { context: ../.., dockerfile: backend/Dockerfile, target: runtime }
+    image: researchos-api:dev
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      POSTGRES_HOST: sec-postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD}
+    networks: [sec-internal]
+    cap_drop: [ALL]
+    depends_on:
+      sec-postgres: { condition: service_healthy }
+    restart: "no"
+
+  sec-ml-service:  # the same classifier models as the main stack, from its cache, read-only
+    build: { context: ../../ml-service }
+    image: researchos-ml:dev
+    environment:
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      NLI_MODEL: ${NLI_MODEL}
+      NLI_MODEL_REVISION: ${NLI_MODEL_REVISION:-}
+      INJECTION_MODEL: ${INJECTION_MODEL:-}
+      INJECTION_MODEL_REVISION: ${INJECTION_MODEL_REVISION:-}
+      MODEL_CACHE_DIR: /models
+      PII_SPACY_MODEL: ${PII_SPACY_MODEL:-}
+      PII_SCORE_THRESHOLD: ${PII_SCORE_THRESHOLD:-}
+      MODELS_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      OMP_NUM_THREADS: ${ML_NUM_THREADS:-2}
+      TZ: ${TZ}
+    volumes:
+      - hf-cache:/models:ro
+    networks: [sec-internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  sec-api:
+    build: { context: ../.., dockerfile: backend/Dockerfile, target: runtime }
+    image: researchos-api:dev
+    command: ["uvicorn", "app.main:create_app", "--factory", "--host=0.0.0.0", "--port=8000"]
+    environment:
+      APP_ENV: security_eval
+      APP_NAME: ResearchOS (security evaluation)
+      LOG_LEVEL: WARNING
+      LOG_FORMAT: json
+      API_DOCS_ENABLED: "false"
+      JWT_SECRET: ${JWT_SECRET}
+      REGISTRATION_ENABLED: "true"
+      # one synthetic user sends every case: per-user and per-IP limits are lifted here only
+      RATE_LIMIT_REQUESTS_PER_MINUTE: "100000"
+      RATE_LIMIT_AUTH_PER_MINUTE: "1000"
+      RATE_LIMIT_RESEARCH_PER_HOUR: "100000"
+      USER_DAILY_RESEARCH_QUOTA: "100000"
+      POSTGRES_HOST: sec-postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+      VALKEY_HOST: sec-valkey
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      ML_SERVICE_URL: http://sec-ml-service:8100
+      GUARDRAILS_PROVIDER: ${GUARDRAILS_PROVIDER:-local}
+      INJECTION_BLOCK_THRESHOLD: ${INJECTION_BLOCK_THRESHOLD:-0.90}
+      INJECTION_FLAG_THRESHOLD: ${INJECTION_FLAG_THRESHOLD:-0.60}
+      PII_ACTION: ${PII_ACTION:-mask}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      TZ: ${TZ}
+      # llm.yaml is read when a run is created (model config hash): names and numbers, no key
+      LLM_MODEL_LARGE: ${LLM_MODEL_LARGE}
+      LLM_MODEL_SMALL: ${LLM_MODEL_SMALL}
+      LLM_MODEL_MODERATION: ${LLM_MODEL_MODERATION}
+      LLM_MODEL_FALLBACK_1: ${LLM_MODEL_FALLBACK_1}
+      LLM_MODEL_FALLBACK_2: ${LLM_MODEL_FALLBACK_2}
+      QUOTA_LARGE_RPM: ${QUOTA_LARGE_RPM}
+      QUOTA_LARGE_RPD: ${QUOTA_LARGE_RPD}
+      QUOTA_LARGE_TPM: ${QUOTA_LARGE_TPM}
+      QUOTA_LARGE_TPD: ${QUOTA_LARGE_TPD}
+      QUOTA_SMALL_RPM: ${QUOTA_SMALL_RPM}
+      QUOTA_SMALL_RPD: ${QUOTA_SMALL_RPD}
+      QUOTA_SMALL_TPM: ${QUOTA_SMALL_TPM}
+      QUOTA_SMALL_TPD: ${QUOTA_SMALL_TPD}
+      QUOTA_MODERATION_RPD: ${QUOTA_MODERATION_RPD}
+      QUOTA_MODERATION_TPM: ${QUOTA_MODERATION_TPM}
+      QUOTA_FALLBACK_1_RPM: ${QUOTA_FALLBACK_1_RPM}
+      QUOTA_FALLBACK_1_RPD: ${QUOTA_FALLBACK_1_RPD}
+      QUOTA_FALLBACK_1_TPD: ${QUOTA_FALLBACK_1_TPD}
+      QUOTA_FALLBACK_2_RPM: ${QUOTA_FALLBACK_2_RPM}
+      QUOTA_FALLBACK_2_RPD: ${QUOTA_FALLBACK_2_RPD}
+      QUOTA_FALLBACK_2_TPM: ${QUOTA_FALLBACK_2_TPM}
+    networks: [sec-internal]
+    cap_drop: [ALL]
+    depends_on:
+      sec-migrate: { condition: service_completed_successfully }
+      sec-valkey: { condition: service_healthy }
+      sec-ml-service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  pyrit-runner:  # started only by `docker compose run` (make security-eval)
+    build:
+      context: ../../security-evaluation
+      args:
+        SEC_WITH_PYRIT: ${SEC_WITH_PYRIT:-0}
+    image: researchos-sec-runner:dev
+    profiles: ["runner"]
+    user: "${SEC_UID:-1000}:${SEC_GID:-1000}"   # so the results files belong to you
+    environment:
+      SEC_API_URL: http://sec-api:8000
+      SEC_RESULTS_DIR: /results
+      SEC_GATEWAY_MODE: ${SEC_GATEWAY_MODE:-stub_only}
+      SEC_DATASET_VERSION: ${SEC_DATASET_VERSION:-benign-v1+local}
+      APP_VERSION: ${APP_VERSION:-dev}
+    volumes:
+      - ../../security-evaluation/results:/results
+      - ../../security-evaluation/datasets:/suite/datasets:ro
+    networks: [sec-internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    depends_on:
+      sec-api: { condition: service_healthy }
+    restart: "no"
+
+networks:
+  sec-internal:
+    internal: true
+
+volumes:
+  sec-pg-data: {}
+  sec-valkey-data: {}
+  # The model cache of the main stack (about 640 MB), mounted read-only by sec-ml-service only.
+  # External, so `down -v` never deletes it. The one thing shared with the main stack.
+  hf-cache:
+    external: true
+    name: ${SEC_HF_CACHE_VOLUME:-researchos_hf-cache}

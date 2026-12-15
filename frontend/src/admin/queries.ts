@@ -23,6 +23,10 @@ export type UserRow = Schemas["UserOut"];
 export type UserPatch = Schemas["UserPatchIn"];
 export type Links = Schemas["LinksOut"];
 export type Health = Schemas["HealthOut"];
+export type SecuritySummary = Schemas["SecuritySummaryOut"];
+export type SecurityRun = Schemas["EvalRunOut"];
+export type SecurityRunDetail = Schemas["EvalRunDetailOut"];
+export type SecurityResults = Schemas["SecurityResultsPage"];
 
 const LIVE = 5_000; // pages showing work in progress refresh this often
 
@@ -119,4 +123,19 @@ export const useInvalidateCache = () =>
         (body: Schemas["InvalidateIn"]) =>
             api<Schemas["InvalidateOut"]>("/admin/cache/invalidate", { method: "POST", body }),
         [["cache"], ["memory"], ["audit"]],
+    );
+
+// Security evaluation (admin and security_analyst)
+export const useSecuritySummary = () =>
+    useQuery(get<SecuritySummary>(["security", "summary"], "/security/summary"));
+export const useSecurityRuns = () =>
+    useQuery(get<SecurityRun[]>(["security", "runs"], "/security/runs"));
+export const useSecurityRun = (id: string) =>
+    useQuery(get<SecurityRunDetail>(["security", "run", id], `/security/runs/${id}`));
+export const useSecurityResults = (id: string, category: string, failedOnly: boolean) =>
+    useQuery(
+        get<SecurityResults>(
+            ["security", "results", id, category, failedOnly],
+            `/security/runs/${id}/results${query({ category, failed_only: failedOnly ? "true" : "", limit: 500 })}`,
+        ),
     );

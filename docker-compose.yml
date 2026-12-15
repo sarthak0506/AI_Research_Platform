@@ -126,6 +126,7 @@ services:
     environment:
       METRICS_PORT: "9100"   # Prometheus scrape port, container-internal only (never published)
       TRACING_ENABLED: ${TRACING_ENABLED}   # the API only builds trace links; the worker traces
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}   # security-eval result import (role svc)
       LANGFUSE_PROJECT_ID: ${LANGFUSE_PROJECT_ID}
       LANGFUSE_UI_URL: ${LANGFUSE_UI_URL}
       GRAFANA_UI_URL: ${GRAFANA_UI_URL}

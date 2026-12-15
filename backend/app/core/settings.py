@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     CORS_ALLOWED_ORIGINS: str = ""
 
     JWT_SECRET: SecretStr = SecretStr("")
+    INTERNAL_SERVICE_TOKEN: SecretStr = SecretStr("")  # security-eval import (role svc); "" = off
     JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     JWT_ACCESS_TTL_MINUTES: int = Field(default=15, gt=0)
     JWT_REFRESH_TTL_DAYS: int = Field(default=7, gt=0)

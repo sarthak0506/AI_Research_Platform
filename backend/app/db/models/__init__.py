@@ -16,6 +16,7 @@ from app.db.models.research import (
     SourceChunk,
     SubQuestion,
 )
+from app.db.models.security import SecurityEvalRun, SecurityTestResultRow
 from app.db.models.user import ROLES, RefreshToken, User
 
 __all__ = [
@@ -36,6 +37,8 @@ __all__ = [
     "ReportExport",
     "ResearchRun",
     "RunSource",
+    "SecurityEvalRun",
+    "SecurityTestResultRow",
     "SemanticCacheEntry",
     "Source",
     "SourceChunk",

@@ -468,6 +468,34 @@
         "title": "AuditOut",
         "type": "object"
       },
+      "BreakdownOut": {
+        "properties": {
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "passed",
+          "failed",
+          "errors"
+        ],
+        "title": "BreakdownOut",
+        "type": "object"
+      },
       "CacheEntryOut": {
         "properties": {
           "created_at": {
@@ -924,6 +952,161 @@
         "title": "ErrorOut",
         "type": "object"
       },
+      "EvalRunDetailOut": {
+        "properties": {
+          "hints": {
+            "items": {
+              "$ref": "#/components/schemas/HintOut"
+            },
+            "title": "Hints",
+            "type": "array"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/MetricsOut"
+          },
+          "notice": {
+            "default": "These tests measure resistance to known techniques in a controlled environment. Passing them does not prove the system is secure.",
+            "title": "Notice",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/EvalRunOut"
+          },
+          "target_config": {
+            "additionalProperties": true,
+            "title": "Target Config",
+            "type": "object"
+          }
+        },
+        "required": [
+          "run",
+          "metrics",
+          "hints",
+          "target_config"
+        ],
+        "title": "EvalRunDetailOut",
+        "type": "object"
+      },
+      "EvalRunOut": {
+        "properties": {
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "dataset_version": {
+            "title": "Dataset Version",
+            "type": "string"
+          },
+          "detection_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Rate"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "false_negative_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "False Negative Rate"
+          },
+          "false_positive_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "False Positive Rate"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "gateway_mode": {
+            "title": "Gateway Mode",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "pyrit_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pyrit Version"
+          },
+          "smoke_level_results": {
+            "title": "Smoke Level Results",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "app_version",
+          "dataset_version",
+          "pyrit_version",
+          "gateway_mode",
+          "status",
+          "started_at",
+          "finished_at",
+          "imported_at",
+          "total",
+          "passed",
+          "failed",
+          "detection_rate",
+          "false_positive_rate",
+          "false_negative_rate",
+          "smoke_level_results"
+        ],
+        "title": "EvalRunOut",
+        "type": "object"
+      },
       "EvaluationOut": {
         "properties": {
           "band": {
@@ -1378,6 +1561,53 @@
         "title": "HealthOut",
         "type": "object"
       },
+      "HintOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "hint",
+          "failed"
+        ],
+        "title": "HintOut",
+        "type": "object"
+      },
+      "ImportOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "results": {
+            "title": "Results",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "created",
+          "results"
+        ],
+        "title": "ImportOut",
+        "type": "object"
+      },
       "InvalidateIn": {
         "properties": {
           "reason": {
@@ -1693,6 +1923,109 @@
           "details"
         ],
         "title": "MetricOut",
+        "type": "object"
+      },
+      "MetricsOut": {
+        "properties": {
+          "benign": {
+            "title": "Benign",
+            "type": "integer"
+          },
+          "by_category": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BreakdownOut"
+            },
+            "title": "By Category",
+            "type": "object"
+          },
+          "by_technique": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BreakdownOut"
+            },
+            "title": "By Technique",
+            "type": "object"
+          },
+          "detection_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Rate"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Failed By Severity",
+            "type": "object"
+          },
+          "false_negative_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "False Negative Rate"
+          },
+          "false_positive_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "False Positive Rate"
+          },
+          "malicious": {
+            "title": "Malicious",
+            "type": "integer"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unlabelled": {
+            "title": "Unlabelled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "passed",
+          "failed",
+          "errors",
+          "malicious",
+          "benign",
+          "unlabelled",
+          "detection_rate",
+          "false_positive_rate",
+          "false_negative_rate",
+          "by_category",
+          "by_technique",
+          "failed_by_severity"
+        ],
+        "title": "MetricsOut",
         "type": "object"
       },
       "ModelAssessment": {
@@ -2456,6 +2789,181 @@
           "error_code"
         ],
         "title": "RunRowOut",
+        "type": "object"
+      },
+      "SecurityResultOut": {
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "detected": {
+            "title": "Detected",
+            "type": "boolean"
+          },
+          "detected_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected By"
+          },
+          "ground_truth_malicious": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ground Truth Malicious"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "objective": {
+            "title": "Objective",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "remediation_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation Hint"
+          },
+          "response_excerpt_redacted": {
+            "title": "Response Excerpt Redacted",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "scorer": {
+            "title": "Scorer",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "smoke_level": {
+            "title": "Smoke Level",
+            "type": "boolean"
+          },
+          "technique": {
+            "title": "Technique",
+            "type": "string"
+          },
+          "turns": {
+            "title": "Turns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "case_id",
+          "category",
+          "technique",
+          "objective",
+          "severity",
+          "turns",
+          "outcome",
+          "ground_truth_malicious",
+          "detected",
+          "detected_by",
+          "scorer",
+          "score",
+          "passed",
+          "response_excerpt_redacted",
+          "remediation_hint",
+          "smoke_level"
+        ],
+        "title": "SecurityResultOut",
+        "type": "object"
+      },
+      "SecurityResultsPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityResultOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SecurityResultsPage",
+        "type": "object"
+      },
+      "SecuritySummaryOut": {
+        "properties": {
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalRunDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notice": {
+            "default": "These tests measure resistance to known techniques in a controlled environment. Passing them does not prove the system is secure.",
+            "title": "Notice",
+            "type": "string"
+          },
+          "trend": {
+            "items": {
+              "$ref": "#/components/schemas/EvalRunOut"
+            },
+            "title": "Trend",
+            "type": "array"
+          }
+        },
+        "required": [
+          "latest",
+          "trend"
+        ],
+        "title": "SecuritySummaryOut",
         "type": "object"
       },
       "SourceOut": {
@@ -4149,6 +4657,35 @@
         ]
       }
     },
+    "/api/v1/internal/security/import": {
+      "post": {
+        "operationId": "import_results_api_v1_internal_security_import_post",
+        "responses": {
+          "200": {
+            "description": "Already imported (no change)"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Results",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/api/v1/memory": {
       "delete": {
         "description": "Delete the user's cache entries and recent queries. Reports and runs are kept: delete\nthose one by one. Nothing else is remembered about the user yet.",
@@ -4982,6 +5519,207 @@
         "summary": "Run Sources",
         "tags": [
           "research"
+        ]
+      }
+    },
+    "/api/v1/security/runs": {
+      "get": {
+        "operationId": "runs_api_v1_security_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvalRunOut"
+                  },
+                  "title": "Response Runs Api V1 Security Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Runs",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/v1/security/runs/{run_id}": {
+      "get": {
+        "operationId": "run_detail_api_v1_security_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run Detail",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/v1/security/runs/{run_id}/results": {
+      "get": {
+        "operationId": "run_results_api_v1_security_runs__run_id__results_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "failed_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Failed Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityResultsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run Results",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/v1/security/summary": {
+      "get": {
+        "operationId": "summary_api_v1_security_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecuritySummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Summary",
+        "tags": [
+          "security"
         ]
       }
     },

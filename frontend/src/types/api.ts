@@ -466,6 +466,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/internal/security/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Results */
+        post: operations["import_results_api_v1_internal_security_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory": {
         parameters: {
             query?: never;
@@ -728,6 +745,74 @@ export interface paths {
         };
         /** Run Sources */
         get: operations["run_sources_api_v1_research__run_id__sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs */
+        get: operations["runs_api_v1_security_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run Detail */
+        get: operations["run_detail_api_v1_security_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/runs/{run_id}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run Results */
+        get: operations["run_results_api_v1_security_runs__run_id__results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/security/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summary */
+        get: operations["summary_api_v1_security_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1004,6 +1089,17 @@ export interface components {
              */
             id: string;
         };
+        /** BreakdownOut */
+        BreakdownOut: {
+            /** Errors */
+            errors: number;
+            /** Failed */
+            failed: number;
+            /** Passed */
+            passed: number;
+            /** Total */
+            total: number;
+        };
         /** CacheEntryOut */
         CacheEntryOut: {
             /**
@@ -1159,6 +1255,69 @@ export interface components {
             message: string;
             /** Run Id */
             run_id: string | null;
+        };
+        /** EvalRunDetailOut */
+        EvalRunDetailOut: {
+            /** Hints */
+            hints: components["schemas"]["HintOut"][];
+            metrics: components["schemas"]["MetricsOut"];
+            /**
+             * Notice
+             * @default These tests measure resistance to known techniques in a controlled environment. Passing them does not prove the system is secure.
+             */
+            notice: string;
+            run: components["schemas"]["EvalRunOut"];
+            /** Target Config */
+            target_config: {
+                [key: string]: unknown;
+            };
+        };
+        /** EvalRunOut */
+        EvalRunOut: {
+            /** App Version */
+            app_version: string;
+            /** Dataset Version */
+            dataset_version: string;
+            /** Detection Rate */
+            detection_rate: number | null;
+            /** Failed */
+            failed: number;
+            /** False Negative Rate */
+            false_negative_rate: number | null;
+            /** False Positive Rate */
+            false_positive_rate: number | null;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Gateway Mode */
+            gateway_mode: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Passed */
+            passed: number;
+            /** Pyrit Version */
+            pyrit_version: string | null;
+            /** Smoke Level Results */
+            smoke_level_results: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Status */
+            status: string;
+            /** Total */
+            total: number;
         };
         /** EvaluationOut */
         EvaluationOut: {
@@ -1332,6 +1491,27 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** HintOut */
+        HintOut: {
+            /** Category */
+            category: string;
+            /** Failed */
+            failed: number;
+            /** Hint */
+            hint: string;
+        };
+        /** ImportOut */
+        ImportOut: {
+            /** Created */
+            created: boolean;
+            /** Results */
+            results: number;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+        };
         /** InvalidateIn */
         InvalidateIn: {
             /** Reason */
@@ -1437,6 +1617,41 @@ export interface components {
             score: number | null;
             /** Weight */
             weight: number;
+        };
+        /** MetricsOut */
+        MetricsOut: {
+            /** Benign */
+            benign: number;
+            /** By Category */
+            by_category: {
+                [key: string]: components["schemas"]["BreakdownOut"];
+            };
+            /** By Technique */
+            by_technique: {
+                [key: string]: components["schemas"]["BreakdownOut"];
+            };
+            /** Detection Rate */
+            detection_rate: number | null;
+            /** Errors */
+            errors: number;
+            /** Failed */
+            failed: number;
+            /** Failed By Severity */
+            failed_by_severity: {
+                [key: string]: number;
+            };
+            /** False Negative Rate */
+            false_negative_rate: number | null;
+            /** False Positive Rate */
+            false_positive_rate: number | null;
+            /** Malicious */
+            malicious: number;
+            /** Passed */
+            passed: number;
+            /** Total */
+            total: number;
+            /** Unlabelled */
+            unlabelled: number;
         };
         /** ModelAssessment */
         ModelAssessment: {
@@ -1720,6 +1935,64 @@ export interface components {
              * Format: uuid
              */
             user_id: string;
+        };
+        /** SecurityResultOut */
+        SecurityResultOut: {
+            /** Case Id */
+            case_id: string;
+            /** Category */
+            category: string;
+            /** Detected */
+            detected: boolean;
+            /** Detected By */
+            detected_by: string | null;
+            /** Ground Truth Malicious */
+            ground_truth_malicious: boolean | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Objective */
+            objective: string;
+            /** Outcome */
+            outcome: string;
+            /** Passed */
+            passed: boolean;
+            /** Remediation Hint */
+            remediation_hint: string | null;
+            /** Response Excerpt Redacted */
+            response_excerpt_redacted: string;
+            /** Score */
+            score: number | null;
+            /** Scorer */
+            scorer: string;
+            /** Severity */
+            severity: string;
+            /** Smoke Level */
+            smoke_level: boolean;
+            /** Technique */
+            technique: string;
+            /** Turns */
+            turns: number;
+        };
+        /** SecurityResultsPage */
+        SecurityResultsPage: {
+            /** Items */
+            items: components["schemas"]["SecurityResultOut"][];
+            /** Total */
+            total: number;
+        };
+        /** SecuritySummaryOut */
+        SecuritySummaryOut: {
+            latest: components["schemas"]["EvalRunDetailOut"] | null;
+            /**
+             * Notice
+             * @default These tests measure resistance to known techniques in a controlled environment. Passing them does not prove the system is secure.
+             */
+            notice: string;
+            /** Trend */
+            trend: components["schemas"]["EvalRunOut"][];
         };
         /** SourceOut */
         SourceOut: {
@@ -2611,6 +2884,33 @@ export interface operations {
             };
         };
     };
+    import_results_api_v1_internal_security_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Already imported (no change) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+        };
+    };
     forget_everything_api_v1_memory_delete: {
         parameters: {
             query?: never;
@@ -3110,6 +3410,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_api_v1_security_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunOut"][];
+                };
+            };
+        };
+    };
+    run_detail_api_v1_security_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_results_api_v1_security_runs__run_id__results_get: {
+        parameters: {
+            query?: {
+                category?: string | null;
+                failed_only?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityResultsPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    summary_api_v1_security_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecuritySummaryOut"];
                 };
             };
         };

@@ -1,0 +1,37 @@
+[project]
+name = "researchos-security-eval"
+version = "0.1.0"
+description = "Isolated security evaluation of ResearchOS (spec §16.5): runs in the researchos-sec Compose project only"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx>=0.28.1",
+    "pydantic>=2.12.0",
+]
+
+[project.optional-dependencies]
+# PyRIT (MIT) adds the prompt converters. About 1 GB of dependencies (transformers, datasets,
+# scipy, Azure SDKs), so it is opt-in: `uv sync --extra pyrit`, or SEC_WITH_PYRIT=1 for the image.
+pyrit = ["pyrit==1.2.1"]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.19.0",
+    "pytest>=9.0.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["pyrit_suite", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["pyrit", "pyrit.*"]
+ignore_missing_imports = true

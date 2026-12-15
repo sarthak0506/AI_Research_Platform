@@ -69,7 +69,7 @@ describe("routing", () => {
         expect(router.state.location.pathname).toBe("/app/research/new");
     });
 
-    it("security analyst sees guardrails only", async () => {
+    it("security analyst sees guardrails and security evaluation only", async () => {
         respond({ role: "security_analyst" });
         const router = renderAt("/admin/users");
         expect(
@@ -78,7 +78,7 @@ describe("routing", () => {
         expect(router.state.location.pathname).toBe("/admin/guardrails");
         const nav = screen.getByRole("navigation", { name: "Admin" });
         const links = [...nav.querySelectorAll("a")].map((a) => a.textContent);
-        expect(links).toEqual(["Guardrails", "Back to research"]);
+        expect(links).toEqual(["Guardrails", "Security evaluation", "Back to research"]);
     });
 
     it("admin opens an admin page and sees every admin link", async () => {
@@ -86,7 +86,7 @@ describe("routing", () => {
         renderAt("/admin/users");
         expect(await screen.findByRole("heading", { name: "Users" }, LAZY)).toBeInTheDocument();
         const nav = screen.getByRole("navigation", { name: "Admin" });
-        expect(nav.querySelectorAll("a")).toHaveLength(12);
+        expect(nav.querySelectorAll("a")).toHaveLength(13);
     });
 
     it("shows the Admin link to admins only", async () => {

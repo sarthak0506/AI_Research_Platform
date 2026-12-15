@@ -1,0 +1,8 @@
+.venv
+.state
+results
+tests
+datasets/local
+**/__pycache__
+.mypy_cache
+.pytest_cache

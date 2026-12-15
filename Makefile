@@ -6,8 +6,15 @@ ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47e
 PROMETHEUS_IMAGE := prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
 PROMTOOL = docker run --rm --network none -v "$$PWD/infrastructure/prometheus:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool $(PROMETHEUS_IMAGE)
 OBS_SERVICES := langfuse-db-init clickhouse minio langfuse-valkey langfuse-worker langfuse-web prometheus grafana
+# Security evaluation: a separate project (researchos-sec) with throw-away secrets (spec §16.5)
+SEC_ENV := security-evaluation/.state/sec.env
+SEC_RESULTS_DIR ?= security-evaluation/results
+# empty: the main API on 127.0.0.1:$API_PORT (scripts/security_import.py reads it from .env)
+SEC_IMPORT_URL ?=
+SEC_COMPOSE = SEC_UID=$$(id -u) SEC_GID=$$(id -g) APP_VERSION=$$(git describe --always --dirty) \
+	SEC_GATEWAY_MODE=stub_only docker compose -f infrastructure/compose/security.yml --env-file $(SEC_ENV)
 
-.PHONY: up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: security-eval security-import security-down up-obs up-metrics up-full down-obs web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
@@ -41,8 +48,9 @@ lint: ## Lint and format checks, secret scan, workflow lint, eslint + prettier (
 	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
 	$(PROMTOOL) test rules alerts.test.yml
 
-typecheck: ## mypy (strict) on backend/app and scripts; tsc on the UI
+typecheck: ## mypy (strict) on backend/app, scripts and the security-eval runner; tsc on the UI
 	cd backend && uv run mypy
+	cd security-evaluation && uv run mypy
 	cd frontend && npm run typecheck
 
 ml-test: ## ml-service type check and tests (downloads the ~70 MB embedding and ~570 MB NLI models once)
@@ -51,8 +59,9 @@ ml-test: ## ml-service type check and tests (downloads the ~70 MB embedding and 
 research: ## Start one live Quick research run via the API, e.g. make research TOPIC="..." (uses LLM quota)
 	python3 scripts/research_run.py $(if $(TOPIC),"$(TOPIC)")
 
-test: ## Unit and repo-consistency tests, and the UI's Vitest suite (no Docker needed)
+test: ## Unit and repo-consistency tests, the security-eval runner's tests, and the UI's Vitest suite
 	cd backend && uv run pytest
+	cd security-evaluation && uv run pytest
 	cd frontend && npm test
 
 up: env-check ## Start the core stack and wait until healthy
@@ -125,6 +134,22 @@ e2e: e2e-up ## Playwright suite against the end-to-end stack; PW_CHANNEL=chrome 
 
 e2e-down: ## Stop the end-to-end stack and delete its data (the shared model cache is kept)
 	$(E2E_COMPOSE) down -v --remove-orphans
+
+security-eval: ## Isolated security evaluation: start researchos-sec, run the suite, delete it, import results
+	python3 scripts/security_env.py $(SEC_ENV)
+	@mkdir -p $(SEC_RESULTS_DIR)
+	$(SEC_COMPOSE) up -d --build --wait sec-api; status=$$?; \
+	if [ $$status -eq 0 ]; then $(SEC_COMPOSE) run --rm --build pyrit-runner; status=$$?; fi; \
+	$(SEC_COMPOSE) down -v --remove-orphans; rm -f $(SEC_ENV); exit $$status
+	$(MAKE) security-import
+
+security-import: ## Post new results files to the main API (main stack must be up; token read from .env)
+	python3 scripts/security_import.py $(SEC_RESULTS_DIR) $(SEC_IMPORT_URL)
+
+security-down: ## Remove the security stack and its data if a run was interrupted
+	@test -f $(SEC_ENV) || python3 scripts/security_env.py $(SEC_ENV)
+	$(SEC_COMPOSE) --profile runner down -v --remove-orphans
+	rm -f $(SEC_ENV)
 
 reset: ## Delete ALL ResearchOS data volumes (asks first)
 	@read -r -p "Delete ALL ResearchOS data volumes? [y/N] " ans; \

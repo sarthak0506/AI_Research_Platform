@@ -19,6 +19,7 @@ dist/
 
 # Runtime data
 security-evaluation/results/
+security-evaluation/.state/
 *.db
 
 # Editors / local overrides
