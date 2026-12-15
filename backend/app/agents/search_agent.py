@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import RunSource, Source, SourceChunk, SubQuestion
 from app.guardrails import GuardContext
+from app.guardrails.text import sanitize_retrieved
 from app.guardrails.tools import (
     ToolRefusal,
     authorize_tool,
@@ -109,6 +110,7 @@ async def _existing_sources(deps: GraphDeps, urls: list[str]) -> dict[str, uuid.
 async def _store(
     deps: GraphDeps, canonical: str, hit: SearchHit, text: str, meta: dict[str, Any]
 ) -> uuid.UUID:
+    text, removed = sanitize_retrieved(text)  # before chunking: hidden content never stored
     chunks = chunk_text(text)[:MAX_CHUNKS_PER_SOURCE]
     vectors = await deps.ml.embed([c.text for c in chunks])
     values = {
@@ -126,7 +128,11 @@ async def _store(
         "citation_count": hit.citation_count,
         "http_status": meta.get("status"),
         "extraction_quality": meta.get("quality"),
-        "metadata": {"provider": hit.provider, "text_from": meta.get("text_from", "page")},
+        "metadata": {
+            "provider": hit.provider,
+            "text_from": meta.get("text_from", "page"),
+            **({"sanitized": removed} if removed else {}),
+        },
     }
     values["credibility_score"] = score_credibility(
         SourceMeta(

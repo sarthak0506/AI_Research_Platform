@@ -32,6 +32,7 @@ from app.db.models import (
     ResearchRun,
     RunSource,
     Source,
+    SourceChunk,
     User,
 )
 from app.db.models import SubQuestion as SubQuestionRow
@@ -315,8 +316,9 @@ class HtmlFetcher:
         topic = url.rsplit("/", 1)[-1]
         paragraphs = "".join(
             f"<p>{PAGE_MARKER} Rooftop solar installations grew in region {n} according to the "
-            f"{topic} survey published by the energy agency. Households cited lower panel prices "
-            f"and net metering rules as reasons for adoption in district {n}.</p>"
+            # a zero-width space hidden in every page: sanitised before chunking
+            f"{topic} survey published by the energy agency. House\u200bholds cited lower panel "
+            f"prices and net metering rules as reasons for adoption in district {n}.</p>"
             for n in range(6)
         )
         html = (
@@ -513,6 +515,16 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
         assert "## References" in md
         assert "evil.example" not in md
         assert "87%" not in md
+        stored = (
+            await session.scalars(
+                select(SourceChunk.text)
+                .join(Source, Source.id == SourceChunk.source_id)
+                .where(Source.domain.like(f"{env['tag']}%"))
+            )
+        ).all()
+        assert stored
+        assert not any("\u200b" in t for t in stored)
+        assert any("Households cited" in t for t in stored)
         assert re.search(r"^1\. .*<https://.*-site\d\.example\.org/", md, re.M)
         assert (
             PAGE_MARKER not in md
