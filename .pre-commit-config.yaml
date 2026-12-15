@@ -3,6 +3,9 @@ repos:
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: check-yaml
+        # Compose merge tags (!reset, !override) are not plain YAML; this file is parsed by
+        # tests/repo/test_compose_file.py and validated by `docker compose config` instead.
+        exclude: ^docker-compose\.ci\.yml$
       - id: check-json
       - id: check-toml
       - id: end-of-file-fixer

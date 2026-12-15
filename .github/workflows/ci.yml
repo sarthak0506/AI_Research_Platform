@@ -90,7 +90,7 @@ jobs:
     name: Core stack smoke test
     needs: quality
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +101,11 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --project backend --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Generate local secrets (Groq key stays a placeholder; CI never calls Groq)
         run: make secrets
       - name: Start core stack
@@ -109,9 +114,24 @@ jobs:
         run: cd backend && uv run pytest -m "smoke and not internet and not live"
       - name: Integration tests (inside the Compose network)
         run: make integration
+      - name: Browser for the end-to-end tests
+        run: make web-deps && cd frontend && npx playwright install --with-deps chromium
+      - name: End-to-end UI tests (separate stack; stub LLM gateway, fixture pages, no quota)
+        run: make e2e
+      - name: Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7
       - name: Service logs on failure
         if: failure()
-        run: docker compose logs --no-color
+        run: |
+          docker compose logs --no-color
+          docker compose -p researchos-e2e logs --no-color
       - name: Tear down
         if: always()
-        run: docker compose down -v
+        run: |
+          make e2e-down
+          docker compose down -v

@@ -1,0 +1,28 @@
+# End-to-end overlay: the real stack, with a stub LLM gateway and fixture web pages in place of
+# Bifrost and internet search, so the UI can be tested without LLM quota or internet access.
+# Test-only: never use it for real research. Run it with `make e2e`: it is a separate Compose
+# project (researchos-e2e) with its own ports, database and volumes; the main stack keeps running.
+services:
+  gateway:  # same service name and URL as Bifrost, so the worker's settings do not change
+    image: researchos-api-test:dev
+    build: { context: ., dockerfile: backend/Dockerfile, target: test }
+    entrypoint: []
+    command: [uvicorn, "tests.e2e_support.stub_gateway:app", --host=0.0.0.0, --port=8080]
+    ports: !reset []
+    volumes: !reset []
+    networks: !override [backend]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health')"]
+
+  worker:  # the production worker with fixture search and fetch; no internet access
+    image: researchos-api-test:dev
+    build: { context: ., dockerfile: backend/Dockerfile, target: test }
+    command: [python, -m, tests.e2e_support.worker]
+    networks: !override [backend]
+
+volumes:
+  # Reuse the main stack's model cache (about 640 MB) instead of downloading it again. External,
+  # so `make e2e-down` (down -v) can never delete it.
+  hf-cache:
+    external: true
+    name: ${E2E_HF_CACHE_VOLUME:-researchos_hf-cache}

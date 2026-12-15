@@ -3,3 +3,6 @@ dist/
 playwright-report/
 test-results/
 .vite/
+
+# Playwright
+e2e/.state/

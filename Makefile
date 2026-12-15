@@ -4,7 +4,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
-.PHONY: web-deps openapi acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+.PHONY: web-deps openapi e2e e2e-up e2e-down acceptance eval-regression help setup secrets env-check sync hooks lint typecheck test up down ps logs \
         compose-check smoke integration llm-check smoke-live reset
 
 help: ## List targets
@@ -82,6 +82,25 @@ llm-check: ## One real planner call through the gateway (needs LLM_API_KEY), e.g
 
 smoke-live: ## One real Groq call through the gateway (uses free-tier quota)
 	cd backend && uv run pytest -m live
+
+# A second, separate stack for end-to-end tests: stub LLM gateway, fixture pages, its own ports,
+# database and network addresses (the main stack keeps running).
+E2E_PORT ?= 15273
+# Every test comes from one address, so per-IP limits are raised for this stack only.
+E2E_COMPOSE = API_PORT=18100 FRONTEND_PORT=$(E2E_PORT) GATEWAY_ADMIN_PORT=18180 \
+	WEB_SUBNET=10.231.241.0/28 FRONTEND_PROXY_IP=10.231.241.10 \
+	RATE_LIMIT_AUTH_PER_MINUTE=1000 RATE_LIMIT_REQUESTS_PER_MINUTE=100000 \
+	RATE_LIMIT_RESEARCH_PER_HOUR=1000 \
+	docker compose -p researchos-e2e -f docker-compose.yml -f docker-compose.ci.yml --profile core
+
+e2e-up: env-check ## Start the end-to-end stack (stub LLM, fixture pages; no quota, no internet search)
+	$(E2E_COMPOSE) up -d --build --wait
+
+e2e: e2e-up ## Playwright suite against the end-to-end stack; PW_CHANNEL=chrome uses the installed Chrome
+	cd frontend && E2E_BASE_URL=http://127.0.0.1:$(E2E_PORT) npx playwright test
+
+e2e-down: ## Stop the end-to-end stack and delete its data (the shared model cache is kept)
+	$(E2E_COMPOSE) down -v --remove-orphans
 
 reset: ## Delete ALL ResearchOS data volumes (asks first)
 	@read -r -p "Delete ALL ResearchOS data volumes? [y/N] " ans; \

@@ -5,6 +5,7 @@ import contextlib
 import os
 import signal
 import socket
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -51,7 +52,8 @@ def fetch_config(settings: Settings) -> FetchConfig:
     )
 
 
-async def run() -> None:
+async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None:
+    """Run until SIGTERM. ``customize`` lets a test entry point swap search and fetch."""
     settings = get_settings()
     settings.require("GATEWAY_API_KEY", "VALKEY_PASSWORD", "POSTGRES_APP_PASSWORD")
     configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
@@ -100,6 +102,8 @@ async def run() -> None:
             if settings.CACHE_ENABLED
             else None,
         )
+        if customize is not None:
+            deps = customize(deps)
         graph = build_graph(deps, checkpointer)
         consumer = f"{socket.gethostname()}-{os.getpid()}"
         queue = JobQueue.from_settings(valkey, settings, consumer=consumer)

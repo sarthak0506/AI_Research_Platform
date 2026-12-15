@@ -118,3 +118,35 @@ def test_api_trusts_forwarded_ip_only_from_the_ui_proxy(repo_root: Path) -> None
     assert "--proxy-headers" in command
     assert f"--forwarded-allow-ips={proxy_ip}" in command
     assert "*" not in proxy_ip
+
+
+def _ci_overlay(repo_root: Path) -> dict[str, Any]:
+    class Loader(yaml.SafeLoader):
+        pass
+
+    # Compose merge tags (!reset, !override): read their value as plain YAML
+    for tag in ("!reset", "!override"):
+        Loader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node))
+    data = yaml.load((repo_root / "docker-compose.ci.yml").read_text(), Loader=Loader)  # noqa: S506
+    assert isinstance(data, dict)
+    return data
+
+
+def test_e2e_overlay_replaces_only_the_gateway_and_worker(repo_root: Path) -> None:
+    """The e2e stack is the real stack except for the LLM and the web, and cannot reach the web."""
+    services = _ci_overlay(repo_root)["services"]
+    assert set(services) == {"gateway", "worker"}
+    assert services["gateway"]["networks"] == ["backend"]
+    assert services["worker"]["networks"] == ["backend"]
+    assert services["gateway"]["ports"] == []
+
+
+def test_e2e_overlay_cannot_delete_the_shared_model_cache(repo_root: Path) -> None:
+    """`make e2e-down` runs `down -v`: the model cache it shares must be external."""
+    assert _ci_overlay(repo_root)["volumes"]["hf-cache"]["external"] is True
+
+
+def test_stub_gateway_never_ships_in_the_runtime_image(repo_root: Path) -> None:
+    dockerfile = (repo_root / "backend" / "Dockerfile").read_text()
+    runtime = dockerfile[dockerfile.index("AS runtime") :]
+    assert "tests" not in runtime.split("\nFROM ")[0]
