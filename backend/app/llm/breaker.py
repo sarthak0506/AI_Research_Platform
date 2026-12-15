@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.observability.metrics import BREAKER_CODES, BREAKER_STATE
+
 FAILURE_THRESHOLD = 5
 RATE_LIMIT_OPEN_THRESHOLD_S = 60.0
 BASE_COOLDOWN_S = 60.0
@@ -57,10 +59,12 @@ class CircuitBreaker:
         won = await self.client.set(f"{self._key(profile)}:probe", "1", nx=True, ex=PROBE_LEASE_S)
         if won:
             await self.client.hset(self._key(profile), "status", "half_open")
+            BREAKER_STATE.labels(profile).set(BREAKER_CODES["half_open"])
         return bool(won)
 
     async def record_success(self, profile: str) -> None:
         await self.client.delete(self._key(profile), f"{self._key(profile)}:probe")
+        BREAKER_STATE.labels(profile).set(BREAKER_CODES["closed"])
 
     async def record_failure(self, profile: str) -> None:
         st = await self.state(profile)
@@ -89,6 +93,7 @@ class CircuitBreaker:
         )
         await self.client.expire(self._key(profile), KEY_TTL_S)
         await self.client.delete(f"{self._key(profile)}:probe")
+        BREAKER_STATE.labels(profile).set(BREAKER_CODES["open"])
 
     async def _open(self, profile: str, cooldown_s: float) -> None:
         await self.client.hset(
@@ -102,3 +107,4 @@ class CircuitBreaker:
         )
         await self.client.expire(self._key(profile), KEY_TTL_S)
         await self.client.delete(f"{self._key(profile)}:probe")
+        BREAKER_STATE.labels(profile).set(BREAKER_CODES["open"])

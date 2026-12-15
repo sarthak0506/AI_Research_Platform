@@ -27,6 +27,7 @@ from app.llm.structured import (
     strict_json_schema,
 )
 from app.llm.usage import LlmCallRecord, current_execution_id, estimate_cost_usd, provider_of
+from app.observability import metrics
 
 Messages = list[dict[str, str]]
 HOSTED_CONCURRENCY = 2
@@ -175,6 +176,8 @@ class LlmClient:
             await self.quota.record(name, in_tok, out_tok)
             await self.breaker.record_success(name)
             fallback_used = index > 0
+            if fallback_used:
+                metrics.LLM_FALLBACK_TOTAL.labels(alias).inc()
             if fallback_used and self.on_fallback is not None:
                 await self.on_fallback(ctx, resolved.chain[0].name, name)
             return LlmResult(
@@ -308,6 +311,12 @@ class LlmClient:
         input_tokens: int = 0,
         output_tokens: int = 0,
     ) -> None:
+        provider, latency_s = provider_of(profile.id), time.monotonic() - started
+        metrics.LLM_CALLS_TOTAL.labels(info.alias, provider, status).inc()
+        metrics.LLM_LATENCY_SECONDS.labels(info.alias, profile.id, provider).observe(latency_s)
+        if input_tokens or output_tokens:
+            metrics.LLM_TOKENS_TOTAL.labels(info.alias, profile.id, "input").inc(input_tokens)
+            metrics.LLM_TOKENS_TOTAL.labels(info.alias, profile.id, "output").inc(output_tokens)
         if self.recorder is None:
             return
         await self.recorder(

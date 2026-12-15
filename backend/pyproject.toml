@@ -13,6 +13,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.3.0",
     "markdown-it-py>=4.3.0",
     "pgvector>=0.5.1",
+    "prometheus-client>=0.26.0",
     "psycopg-pool>=3.3.4",
     "psycopg[binary]>=3.3.10",
     "pwdlib[argon2]>=0.4.2",

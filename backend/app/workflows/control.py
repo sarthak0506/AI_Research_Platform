@@ -12,6 +12,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import ResearchRun
+from app.observability import metrics
 from app.observability.events import RunEventStream
 
 AWAITING_INPUT_MAX = timedelta(days=7)
@@ -57,8 +58,8 @@ async def expire_awaiting_runs(
     """Runs waiting for input longer than 7 days become ``cancelled`` (spec §6.4)."""
     now = now or datetime.now(UTC)
     async with sessions() as session:
-        expired = list(
-            await session.scalars(
+        rows = list(
+            await session.execute(
                 update(ResearchRun)
                 .where(
                     ResearchRun.status == "awaiting_input",
@@ -71,10 +72,13 @@ async def expire_awaiting_runs(
                     finished_at=now,
                     paused_at=None,
                 )
-                .returning(ResearchRun.id)
+                .returning(ResearchRun.id, ResearchRun.mode)
             )
         )
         await session.commit()
+    for _, mode in rows:
+        metrics.RESEARCH_RUNS_TOTAL.labels(mode, "cancelled").inc()
+    expired = [run_id for run_id, _ in rows]
     for run_id in expired:
         await events.append(
             str(run_id), "status", {"status": "cancelled", "error_code": "input_expired"}

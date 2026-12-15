@@ -623,6 +623,24 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
         assert set(failed) <= set(metrics)  # failed checks are queryable
 
 
+async def test_run_completion_increments_research_runs_total(env: dict[str, Any]) -> None:
+    """A run is counted once when it ends, and a redelivered job for it does not count again."""
+    from app.observability.metrics import REGISTRY
+
+    def count(status: str) -> float:
+        labels = {"mode": "quick", "status": status}
+        return REGISTRY.get_sample_value("research_runs_total", labels) or 0.0
+
+    before = {s: count(s) for s in ("completed", "completed_with_warnings", "blocked", "failed")}
+    run_id, outcome, _ = await _run(env, ScriptedLlm())
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    async with env["sessions"]() as session:
+        status = (await session.get(ResearchRun, run_id)).status  # type: ignore[union-attr]
+    assert count(status) == before[status] + 1
+    await _run(env, ScriptedLlm(), run_id=run_id, deliveries=2)
+    assert count(status) == before[status] + 1
+
+
 class CacheMl(HashEmbedder, FakeMl):
     """Hash embeddings plus the guard fake's entities, for the semantic cache."""
 

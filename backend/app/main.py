@@ -17,6 +17,7 @@ from app.core.valkey import make_valkey
 from app.db.session import make_engine, make_session_factory
 from app.guardrails import GuardrailProvider
 from app.guardrails.providers import get_guardrail_provider
+from app.observability import metric_hooks, metrics
 from app.tools.ml_client import MlServiceClient
 
 
@@ -36,6 +37,8 @@ def create_app(
         http = httpx.AsyncClient()
         ml = MlServiceClient(settings.ML_SERVICE_URL, http)
         app.state.guardrails = guardrails or get_guardrail_provider(settings, ml)
+        metric_hooks.install()
+        metrics.serve(settings.METRICS_PORT)
         yield
         await http.aclose()
         await app.state.valkey.aclose()

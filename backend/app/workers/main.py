@@ -21,6 +21,7 @@ from app.evaluation.config import load_evaluation_config
 from app.guardrails.providers import get_guardrail_provider
 from app.llm.factory import build_llm_client
 from app.llm.usage import UsageRecorder
+from app.observability import metric_hooks, metrics
 from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
 from app.research.credibility import load_credibility
@@ -64,6 +65,8 @@ async def run(customize: Callable[[GraphDeps], GraphDeps] | None = None) -> None
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    metric_hooks.install()
+    metrics.serve(settings.METRICS_PORT)
     enabled = [n for n in settings.search_providers if n in PROVIDER_NAMES]
     if unknown := [n for n in settings.search_providers if n not in PROVIDER_NAMES]:
         log.warning("search_providers_unknown", skipped=unknown)

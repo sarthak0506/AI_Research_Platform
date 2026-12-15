@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     CACHE_TTL_STATIC_DAYS: int = Field(default=60, ge=1)
     STM_RECENT_QUERIES_TTL_DAYS: int = Field(default=7, ge=1)
     EXPORT_DIR: str = "/data/exports"  # generated PDF/DOCX downloads (volume "exports")
+    # Prometheus /metrics on this container-internal port; 0 = off. Compose never publishes it.
+    METRICS_PORT: int = 0
     RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)
     USER_DAILY_RESEARCH_QUOTA: int = Field(default=10, gt=0)
     USER_DAILY_TOKEN_QUOTA: int = Field(default=300_000, gt=0)

@@ -123,6 +123,7 @@ services:
     image: researchos-api:dev
     profiles: ["core", "full"]
     environment:
+      METRICS_PORT: "9100"   # Prometheus scrape port, container-internal only (never published)
       APP_ENV: ${APP_ENV}
       APP_NAME: ${APP_NAME}
       LOG_LEVEL: ${LOG_LEVEL}
@@ -268,6 +269,7 @@ services:
     profiles: ["core", "full"]
     command: ["python", "-m", "app.workers.main"]
     environment:
+      METRICS_PORT: "9100"   # Prometheus scrape port, container-internal only (never published)
       APP_ENV: ${APP_ENV}
       APP_NAME: ${APP_NAME}
       LOG_LEVEL: ${LOG_LEVEL}

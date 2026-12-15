@@ -150,3 +150,12 @@ def test_stub_gateway_never_ships_in_the_runtime_image(repo_root: Path) -> None:
     dockerfile = (repo_root / "backend" / "Dockerfile").read_text()
     runtime = dockerfile[dockerfile.index("AS runtime") :]
     assert "tests" not in runtime.split("\nFROM ")[0]
+
+
+def test_metrics_endpoint_not_published(repo_root: Path) -> None:
+    """api and worker serve /metrics on 9100 inside the network only."""
+    services = _services(repo_root)
+    for name in ("api", "worker"):
+        assert services[name]["environment"]["METRICS_PORT"] == "9100"
+    published = [str(p) for s in services.values() for p in s.get("ports", [])]
+    assert not [p for p in published if p.endswith(":9100")]

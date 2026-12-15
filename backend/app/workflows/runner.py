@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 
 from app.db.models import ResearchRun
 from app.llm.client import GatewayRequestError, NodeError
+from app.observability import metrics
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
 from app.workflows.control import RunCancelled, clear_cancel
@@ -40,6 +41,32 @@ class ResearchJobHandler:
         self.max_deliveries = max_deliveries
 
     async def __call__(self, job: Job) -> JobOutcome:
+        before = await self._status(job.run_id)
+        outcome = await self._handle(job)
+        if before is not None and before not in TERMINAL and outcome != JobOutcome.AWAITING_INPUT:
+            await self._count_end(job.run_id)  # this job ended the run: count it once
+        return outcome
+
+    async def _status(self, run_id: str) -> str | None:
+        async with self.deps.sessions() as session:
+            run = await session.scalar(
+                select(ResearchRun).where(ResearchRun.id == uuid.UUID(run_id))
+            )
+        return run.status if run is not None else None
+
+    async def _count_end(self, run_id: str) -> None:
+        async with self.deps.sessions() as session:
+            run = await session.scalar(
+                select(ResearchRun).where(ResearchRun.id == uuid.UUID(run_id))
+            )
+        if run is None or run.status not in TERMINAL:
+            return
+        metrics.RESEARCH_RUNS_TOTAL.labels(run.mode, run.status).inc()
+        if run.started_at and run.finished_at:
+            seconds = (run.finished_at - run.started_at).total_seconds()
+            metrics.RUN_DURATION_SECONDS.labels(run.mode).observe(max(seconds, 0.0))
+
+    async def _handle(self, job: Job) -> JobOutcome:
         async with self.deps.sessions() as session:
             run = await session.scalar(
                 select(ResearchRun).where(ResearchRun.id == uuid.UUID(job.run_id))
