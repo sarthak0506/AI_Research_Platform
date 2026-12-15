@@ -35,7 +35,7 @@ test: ## Unit and repo-consistency tests (no Docker needed)
 	cd backend && uv run pytest
 
 up: env-check ## Start the core stack and wait until healthy
-	$(COMPOSE) up -d --wait
+	$(COMPOSE) up -d --build --wait
 
 down: ## Stop the stack (data volumes are kept)
 	$(COMPOSE) down

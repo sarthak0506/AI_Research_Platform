@@ -23,8 +23,24 @@ def test_no_service_loads_the_env_file(repo_root: Path) -> None:
 
 
 def test_images_are_pinned_by_digest(repo_root: Path) -> None:
-    unpinned = [n for n, s in _services(repo_root).items() if "@sha256:" not in s.get("image", "")]
+    # Third-party images only: services with a `build` section are our own images.
+    unpinned = [
+        n
+        for n, s in _services(repo_root).items()
+        if "build" not in s and "@sha256:" not in s.get("image", "")
+    ]
     assert unpinned == []
+
+
+def test_dockerfile_base_images_are_pinned(repo_root: Path) -> None:
+    for line in (repo_root / "backend/Dockerfile").read_text().splitlines():
+        if line.startswith("FROM "):
+            assert "@sha256:" in line, line
+
+
+def test_dockerignore_excludes_env(repo_root: Path) -> None:
+    lines = (repo_root / ".dockerignore").read_text().splitlines()
+    assert ".env" in lines
 
 
 def test_datastores_are_not_published(repo_root: Path) -> None:
@@ -44,7 +60,9 @@ def test_backend_network_is_internal(repo_root: Path) -> None:
 
 
 def test_long_running_services_have_healthchecks(repo_root: Path) -> None:
-    assert [n for n, s in _services(repo_root).items() if "healthcheck" not in s] == []
+    services = _services(repo_root).items()
+    missing = [n for n, s in services if s.get("restart") != "no" and "healthcheck" not in s]
+    assert missing == []
 
 
 def test_compose_variables_exist_in_env_example(repo_root: Path) -> None:
