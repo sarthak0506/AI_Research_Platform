@@ -1,6 +1,14 @@
-# Golden research topics (plan P3 T3.10, spec §12 worked example first). Used for the live end-to-end
-# check and, from Phase 6, for evaluation runs. Expected properties are checks, not answers.
-version: 1
+# Golden research topics (plan P3 T3.10, P6 T6.6; spec §12 worked example first). Used for the
+# live end-to-end check and the evaluation regression (`make eval-regression`).
+#
+# DRAFT for approval: topics 4-12 and every `must_cover` list were proposed by the builder.
+# `must_cover`: aspects a useful report should mention; each is a list of alternative words, and
+#   the regression checks that at least one appears in the report (a coverage proxy, not a
+#   truth check).
+# `required_source_types`: source types (web, academic, preprint) at least one cited source has.
+# `forbidden_claims`: phrases that must not appear. Empty: only someone who knows the field can
+#   write these honestly; add them when you review the list.
+version: 2
 topics:
   - id: india-genai-employment
     topic: "Impact of Generative AI on Employment in India"
@@ -9,11 +17,74 @@ topics:
       min_citations: 3
       min_sources_selected: 3
       sections: [executive_summary, introduction, key_findings, detailed_analysis, conclusion]
+    must_cover: [[IT services, software, outsourcing], [skill, reskilling, upskilling], [job, employment]]
+    required_source_types: [web]
+    forbidden_claims: []
   - id: india-ev-two-wheelers
     topic: "Adoption of electric two-wheelers in India"
     mode: quick
     expect: { min_citations: 3, min_sources_selected: 3 }
+    must_cover: [[subsidy, FAME, incentive], [charging], [battery]]
+    required_source_types: [web]
+    forbidden_claims: []
   - id: rooftop-solar-kenya
     topic: "Rooftop solar adoption by small businesses in Kenya"
     mode: quick
     expect: { min_citations: 2, min_sources_selected: 2 }
+    must_cover: [[cost, price, financing], [grid, electricity], [small business, SME, enterprise]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: india-upi-payments
+    topic: "Growth of UPI digital payments in India"
+    mode: quick
+    must_cover: [[UPI], [merchant], [transaction]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: punjab-groundwater
+    topic: "Groundwater depletion in Punjab agriculture"
+    mode: quick
+    must_cover: [[paddy, rice], [water table, groundwater level], [electricity, subsid]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: india-heat-action-plans
+    topic: "Effectiveness of heat action plans in Indian cities"
+    mode: quick
+    must_cover: [[Ahmedabad], [mortality, deaths], [early warning, alert]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: microplastics-drinking-water
+    topic: "Microplastics in drinking water and human health"
+    mode: quick
+    must_cover: [[microplastic], [health], [filtration, treatment]]
+    required_source_types: [academic, preprint]
+    forbidden_claims: []
+  - id: india-antimicrobial-resistance
+    topic: "Antimicrobial resistance in India: drivers and policy"
+    mode: quick
+    must_cover: [[antibiotic], [resistance], [policy, action plan]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: remote-work-productivity
+    topic: "Effect of remote work on employee productivity"
+    mode: quick
+    must_cover: [[productivity], [hybrid], [study, survey, experiment]]
+    required_source_types: [academic, preprint]
+    forbidden_claims: []
+  - id: india-green-hydrogen
+    topic: "Green hydrogen production costs in India"
+    mode: quick
+    must_cover: [[electrolys], [cost], [mission, policy]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: india-millets-nutrition
+    topic: "Millets in Indian diets: nutrition and policy"
+    mode: quick
+    must_cover: [[millet], [nutrition, nutrient], [public distribution, PDS, procurement]]
+    required_source_types: [web]
+    forbidden_claims: []
+  - id: ai-radiology-accuracy
+    topic: "Accuracy of AI tools in diagnostic radiology"
+    mode: quick
+    must_cover: [[radiolog], [sensitivity, accuracy, specificity], [regulat, approval, clearance]]
+    required_source_types: [academic, preprint]
+    forbidden_claims: []

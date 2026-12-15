@@ -110,3 +110,28 @@ def test_env_example_has_no_inline_comment_after_an_empty_value() -> None:
     text = (Path(__file__).resolve().parents[3] / ".env.example").read_text(encoding="utf-8")
     bad = re.findall(r"^([A-Z0-9_]+)=[ \t]+#", text, re.M)
     assert bad == []
+
+
+def test_evaluation_config_matches_spec(repo_root: Path) -> None:
+    """spec §17.3: the weights, caps and bands of the overall score."""
+    from app.evaluation.config import load_evaluation_config
+    from app.workflows.config import load_modes
+
+    cfg = load_evaluation_config(repo_root / "config" / "evaluation.yaml")
+    assert cfg.weights == {
+        "G": 0.25,
+        "C": 0.15,
+        "F": 0.10,
+        "K": 0.12,
+        "Q": 0.10,
+        "R": 0.10,
+        "H": 0.10,
+        "D": 0.08,
+    }
+    assert (cfg.caps.low_grounding_below, cfg.caps.low_grounding_cap) == (0.6, 59)
+    assert cfg.caps.fabricated_citation_cap == 40
+    assert (cfg.bands.excellent, cfg.bands.good, cfg.bands.fair) == (85, 70, 60)
+    assert cfg.eligibility.min_grounding == 0.8
+    assert cfg.judge.alias == "judge"
+    modes = load_modes(str(repo_root / "config" / "research_modes.yaml"))
+    assert {m: modes[m].judge_calls for m in modes} == {"quick": 1, "standard": 2, "deep": 3}

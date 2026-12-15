@@ -27,7 +27,8 @@ class ReportOut(BaseModel):
     markdown: str
 
 
-async def owned_report(session: SessionDep, user: User, report_id: uuid.UUID) -> Report:
+async def visible_report(session: SessionDep, user: User, report_id: uuid.UUID) -> Report:
+    """The report if the user owns it (or is an admin), withheld or not; otherwise 404."""
     report = await session.get(Report, report_id)
     if (
         report is None
@@ -35,6 +36,11 @@ async def owned_report(session: SessionDep, user: User, report_id: uuid.UUID) ->
         or (report.user_id != user.id and user.role != "admin")
     ):
         raise ApiError(404, "Report not found")
+    return report
+
+
+async def owned_report(session: SessionDep, user: User, report_id: uuid.UUID) -> Report:
+    report = await visible_report(session, user, report_id)
     if report.status == "blocked" and user.role != "admin":
         raise ApiError(
             403,

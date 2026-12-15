@@ -69,4 +69,5 @@ def test_graph_nodes_are_the_pipeline() -> None:
         "verify",
         "targeted_search",
         "persist",
+        "evaluate",
     ]

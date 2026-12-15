@@ -141,3 +141,11 @@ def numbers_consistent(claim: str, quotes: list[str], rel_tol: float = 0.02) -> 
     return all(
         any(_matches(token, found, rel_tol) for found in evidence) for token in scan_numbers(claim)
     )
+
+
+def matched_numbers(claim: str, quotes: list[str], rel_tol: float = 0.02) -> tuple[int, int]:
+    """(numbers in ``claim`` that match a number in ``quotes``, numbers in ``claim``)."""
+    evidence = [token for quote in quotes for token in scan_numbers(quote)]
+    tokens = scan_numbers(claim)
+    matched = sum(1 for t in tokens if any(_matches(t, found, rel_tol) for found in evidence))
+    return matched, len(tokens)

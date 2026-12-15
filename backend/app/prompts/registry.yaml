@@ -7,3 +7,5 @@ synthesizer.conflicts: v1
 verifier.claims: v1
 planner.gap_queries: v1
 writer.revise: v1
+judge.rubric: v1
+judge.criterion: v1

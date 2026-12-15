@@ -1,0 +1,37 @@
+# Report evaluation (spec §17). `version` is stored with every evaluation: change it whenever a
+# weight, cap, band or threshold changes, so scores from different rules are never compared.
+version: 1
+
+# Overall = 100 x sum(weight x metric). A metric that cannot be computed (judge skipped, no
+# numbers to check) is left out and the remaining weights are renormalised.
+weights: { G: 0.25, C: 0.15, F: 0.10, K: 0.12, Q: 0.10, R: 0.10, H: 0.10, D: 0.08 }
+
+# A metric "passes" at or above this value; failed metrics are listed as failed checks.
+pass_at: { G: 0.6, C: 0.8, F: 0.9, K: 0.6, Q: 0.5, R: 0.6, H: 0.6, D: 0.6 }
+
+caps:
+  low_grounding_below: 0.6        # G below this caps the score ...
+  low_grounding_cap: 59           # ... here, label "Low confidence"
+  fabricated_citation_cap: 40     # a citation marker with no reference (should be impossible)
+
+bands: { excellent: 85, good: 70, fair: 60 }   # below fair: Low
+
+thresholds:
+  entail_tau: 0.5                 # C: a cited claim counts as entailed at NLI p_entail >= this
+  key_section_weight: 1.5         # G: claims in the executive summary and key findings
+  coverage_min_supported: 2       # K: a sub-question is covered by >= 2 supported claims ...
+  coverage_min_domains: 2         # ... citing >= 2 different domains
+  coverage_weight: 0.6            # K = 0.6 coverage + 0.4 judge completeness
+  recency_years: 5                # Q: a source dated within this many years counts as recent
+  flesch_low: 30                  # D: Flesch reading ease in [30, 60] (professional prose) = 1
+  flesch_high: 60
+  hallucination_medium: 0.10      # HR below this is Low
+  hallucination_high: 0.25        # HR above this is High
+
+eligibility:                      # spec §17.5: reuse by the semantic cache and long-term memory
+  min_grounding: 0.8
+  max_unresolved: 2
+
+judge:
+  alias: judge
+  max_report_chars: 16000         # longer reports are cut at a section boundary for the judge

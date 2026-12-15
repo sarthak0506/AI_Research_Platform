@@ -9,7 +9,7 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import auth, health, reports, research, users
+from app.api.v1 import auth, evaluations, health, reports, research, users
 from app.core.errors import install_error_handlers
 from app.core.logging import configure_logging
 from app.core.settings import Settings, get_settings
@@ -81,4 +81,5 @@ def create_app(
     app.include_router(users.router, prefix=api_prefix)
     app.include_router(research.router, prefix=api_prefix)
     app.include_router(reports.router, prefix=api_prefix)
+    app.include_router(evaluations.router, prefix=api_prefix)
     return app

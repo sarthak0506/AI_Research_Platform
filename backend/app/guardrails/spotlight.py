@@ -8,7 +8,15 @@ quote of ordinary text still matches the stored page.
 
 import re
 
-DELIMITERS = ("chunk", "sub_question", "untrusted_source", "excerpt", "finding", "system")
+DELIMITERS = (
+    "chunk",
+    "sub_question",
+    "untrusted_source",
+    "excerpt",
+    "finding",
+    "system",
+    "report",
+)
 _TAG = re.compile(r"<(\s*/?\s*(?:" + "|".join(DELIMITERS) + r")\b)", re.IGNORECASE)
 
 

@@ -33,7 +33,7 @@ from app.reports.sections import SECTIONS
 ROOT = Path(__file__).resolve().parents[2]
 TOPICS_PATH = Path(__file__).with_name("golden_topics.yaml")
 RESULTS_DIR = Path(__file__).with_name("results")
-TERMINAL = {"completed", "completed_with_warnings", "failed", "cancelled"}
+TERMINAL = {"completed", "completed_with_warnings", "failed", "cancelled", "blocked"}
 QUOTA_ERRORS = {"llm_unavailable"}  # every model refused: quota windows or open breakers
 POLL_S = 10.0
 MIN_SOURCES = 8
@@ -59,6 +59,10 @@ class RunSummary:
     tokens: int = 0
     fallback_used: bool = False
     warnings: list[str] = field(default_factory=list)
+    overall_score: float | None = None  # Phase 6 evaluation; None: not evaluated (yet)
+    band: str | None = None
+    failed_checks: list[str] = field(default_factory=list)
+    judge_skipped: str | None = None
 
 
 class QuotaReached(Exception):
@@ -277,11 +281,35 @@ def _wait(api: Api, run_id: str, mode: str) -> None:
     print(f"  still {last} after the wall-clock limit plus 15 minutes", flush=True)
 
 
+EVALUATION_WAIT_S = 120.0  # the score is stored just after the report (one judge call or more)
+
+
+def add_evaluation(summary: RunSummary, evaluation: dict[str, Any] | None) -> RunSummary:
+    if evaluation:
+        summary.overall_score = evaluation["overall_score"]
+        summary.band = evaluation["band"]
+        summary.failed_checks = evaluation["failed_checks"]
+        summary.judge_skipped = evaluation["model_assessment"]["skipped_reason"]
+    return summary
+
+
+def _evaluation(api: Api, report_id: str) -> dict[str, Any] | None:
+    deadline = time.monotonic() + EVALUATION_WAIT_S
+    while True:
+        try:
+            return api.request("GET", f"/reports/{report_id}/evaluation")  # type: ignore[no-any-return]
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404 or time.monotonic() > deadline:
+                return None
+        time.sleep(POLL_S)
+
+
 def _collect(api: Api, topic_id: str, mode: str, run_id: str) -> RunSummary:
     run = api.request("GET", f"/research/{run_id}")
     report = api.request("GET", f"/reports/{run['report_id']}") if run.get("report_id") else None
     sources = api.request("GET", f"/research/{run_id}/sources")
-    return summarize(topic_id, mode, run, report, sources)
+    summary = summarize(topic_id, mode, run, report, sources)
+    return add_evaluation(summary, _evaluation(api, run["report_id"]) if report else None)
 
 
 def main(argv: list[str] | None = None) -> int:

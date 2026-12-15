@@ -6,7 +6,7 @@
        and loops.write < max_write_loops:                   -> write_report (revise)
     else                                                    -> evaluate
 
-Until Phase 6 adds the evaluator, ``evaluate`` is wired to ``persist``.
+``evaluate`` leads to ``persist`` (the report is written) and then the ``evaluate`` node.
 """
 
 from typing import Literal

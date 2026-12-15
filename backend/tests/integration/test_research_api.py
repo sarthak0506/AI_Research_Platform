@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from app.core.security import create_access_token
 from app.core.settings import Settings
-from app.db.models import GuardrailEvent, Report, ResearchRun, User
+from app.db.models import Evaluation, EvaluationMetric, GuardrailEvent, Report, ResearchRun, User
 from app.db.session import make_engine, make_session_factory
 from app.guardrails import GuardContext, GuardDecision, Stage
 from app.guardrails.providers import LocalGuardrailProvider
@@ -237,6 +237,96 @@ async def test_blocked_report_is_withheld_from_its_owner(api: dict[str, Any]) ->
         assert got.status_code == 403, path
         assert got.json()["title"] == "Report withheld"
         assert "Unsupported" not in got.text
+
+
+async def _report_with_evaluation(api: dict[str, Any], status: str = "final") -> uuid.UUID:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": f"Evaluated topic {status}"}, headers=api["auth"]
+    )
+    run_id = uuid.UUID(r.json()["run_id"])
+    report_id = stable_id(run_id, "report", 1)
+    evaluation_id = stable_id(run_id, "evaluation", 1)
+    async with api["sessions"]() as session:
+        session.add(
+            Report(
+                id=report_id,
+                run_id=run_id,
+                user_id=api["user"].id,
+                title="Scored",
+                structured={"sections": []},
+                markdown="# Scored\n",
+                status=status,
+            )
+        )
+        await session.flush()
+        session.add(
+            Evaluation(
+                id=evaluation_id,
+                run_id=run_id,
+                report_id=report_id,
+                user_id=api["user"].id,
+                overall_score=81.5,
+                band="Good",
+                labels=[],
+                judge_alias="judge",
+                judge_models=["groq/openai/gpt-oss-20b"],
+                weights_version=1,
+                evaluator_version="1.0",
+            )
+        )
+        await session.flush()
+        for name, kind, score, passed in (
+            ("G", "evidence", 0.9, True),
+            ("C", "deterministic", 0.7, False),
+            ("R", "judge", 0.75, True),
+        ):
+            session.add(
+                EvaluationMetric(
+                    id=stable_id(evaluation_id, name),
+                    evaluation_id=evaluation_id,
+                    name=name,
+                    label=name,
+                    kind=kind,
+                    score=score,
+                    weight=0.1,
+                    passed=passed,
+                    explanation="x",
+                )
+            )
+        await session.commit()
+    return report_id
+
+
+async def test_evaluation_split_labels_judge_as_model_assessment(api: dict[str, Any]) -> None:
+    report_id = await _report_with_evaluation(api)
+    got = await api["client"].get(f"/api/v1/reports/{report_id}/evaluation", headers=api["auth"])
+    assert got.status_code == 200
+    body = got.json()
+    assert body["overall_score"] == 81.5
+    assert {m["name"] for m in body["evidence_checks"]} == {"G", "C"}
+    assert [m["name"] for m in body["model_assessment"]["metrics"]] == ["R"]
+    assert "not a check of the facts" in body["model_assessment"]["notice"]
+    assert body["failed_checks"] == ["C"]
+    by_run = await api["client"].get(f"/api/v1/evaluations/{body['run_id']}", headers=api["auth"])
+    assert by_run.json()["id"] == body["id"]
+
+
+async def test_other_users_evaluation_404(api: dict[str, Any]) -> None:
+    report_id = await _report_with_evaluation(api)
+    got = await api["client"].get(f"/api/v1/reports/{report_id}/evaluation", headers=api["other"])
+    assert got.status_code == 404
+    run_id = (
+        await api["client"].get(f"/api/v1/reports/{report_id}/evaluation", headers=api["auth"])
+    ).json()["run_id"]
+    assert (
+        await api["client"].get(f"/api/v1/evaluations/{run_id}", headers=api["other"])
+    ).status_code == 404
+
+
+async def test_withheld_report_evaluation_is_visible_to_its_owner(api: dict[str, Any]) -> None:
+    report_id = await _report_with_evaluation(api, status="blocked")
+    got = await api["client"].get(f"/api/v1/reports/{report_id}/evaluation", headers=api["auth"])
+    assert got.status_code == 200
 
 
 async def test_report_download_is_markdown(api: dict[str, Any]) -> None:

@@ -28,6 +28,7 @@ from app.core.settings import Settings
 from app.tools.ml_client import MlServiceError
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import instrument
+from app.workflows.nodes.evaluate import evaluate
 from app.workflows.nodes.persist import persist
 from app.workflows.routing import route_after_verify
 from app.workflows.state import ResearchState
@@ -70,6 +71,7 @@ NODES = [
     ("verify", "verifier", verify),
     ("targeted_search", "planner", targeted_search),
     ("persist", "persist", persist),
+    ("evaluate", "judge", evaluate),
 ]
 
 
@@ -96,7 +98,7 @@ def build_graph(
     builder.add_conditional_edges(
         "verify",
         lambda s: route_after_verify(s, deps),
-        # Phase 6 adds the evaluator; until then "evaluate" finalises the report
+        # the route label "evaluate" means "finish": persist writes the report, then it is scored
         {
             "targeted_search": "targeted_search",
             "write_report": "write_report",
@@ -108,7 +110,8 @@ def build_graph(
         lambda s: fan_out_gap_search(s, deps),
         ["search_subquestion", "rank_and_select"],
     )
-    builder.add_edge("persist", END)
+    builder.add_edge("persist", "evaluate")
+    builder.add_edge("evaluate", END)
     return builder.compile(checkpointer=checkpointer)
 
 

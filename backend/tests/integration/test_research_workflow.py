@@ -25,6 +25,8 @@ from app.core.settings import Settings
 from app.db.models import (
     AgentExecution,
     Claim,
+    Evaluation,
+    EvaluationMetric,
     Finding,
     GuardrailEvent,
     LlmCall,
@@ -37,6 +39,7 @@ from app.db.models import (
 )
 from app.db.models import SubQuestion as SubQuestionRow
 from app.db.session import make_engine, make_session_factory
+from app.evaluation.config import load_evaluation_config
 from app.guardrails.providers import LocalGuardrailProvider
 from app.llm.aliases import load_llm_config
 from app.llm.client import LlmClient, LlmResult
@@ -45,6 +48,7 @@ from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
 from app.reports.sections import SECTIONS
 from app.research.credibility import load_credibility
+from app.schemas.evaluation import JudgeCriterion, JudgeRubric, JudgeScore
 from app.schemas.plan import EditedSubQuestion, PlanEdits, PlanScope, ResearchPlan, SubQuestion
 from app.schemas.research import (
     ClaimCheck,
@@ -71,6 +75,7 @@ from app.workflows.config import load_modes
 from app.workflows.control import expire_awaiting_runs
 from app.workflows.deps import GraphDeps
 from app.workflows.graph import build_graph, open_checkpointer
+from app.workflows.nodes.evaluate import evaluate
 from app.workflows.runner import ResearchJobHandler
 from sqlalchemy import delete, func, select, text
 from valkey.asyncio import Valkey
@@ -183,6 +188,13 @@ class ScriptedLlm:
                 )
             )
             out = ExtractedFindings(findings=findings)
+        elif alias == "judge":
+            score = JudgeScore(score=4, reason="Answers the sub-questions.")
+            out = (
+                JudgeCriterion(result=score)
+                if schema is JudgeCriterion
+                else JudgeRubric(relevance=score, coherence=score, completeness=score)
+            )
         elif alias == "synthesizer":
             pairs = re.findall(r'<pair id="(P\d+)">', user)
             out = ConflictJudgements(
@@ -453,7 +465,9 @@ async def _run(
         modes=load_modes(str(CONFIG_DIR / "research_modes.yaml")),
         credibility=load_credibility(CONFIG_DIR / "credibility.yaml"),
         guardrails=LocalGuardrailProvider(cast(MlServiceClient, FakeMl())),
+        evaluation=load_evaluation_config(CONFIG_DIR / "evaluation.yaml"),
     )
+    env["deps"] = deps
     async with open_checkpointer(env["settings"]) as saver:
         handler = ResearchJobHandler(deps, build_graph(deps, saver), max_deliveries=3)
         try:
@@ -569,7 +583,56 @@ async def test_happy_path_quick_with_stub_gateway(env: dict[str, Any]) -> None:
             "write_report",
             "verify",
             "persist",
+            "evaluate",
         }
+        # every report is scored; the judge's part is labelled and counted (Quick: one call)
+        assert llm.calls["judge"] == 1
+        evaluation = await session.scalar(select(Evaluation).where(Evaluation.run_id == run_id))
+        assert evaluation is not None
+        assert evaluation.report_id == report.id
+        assert evaluation.overall_score is not None
+        assert evaluation.band in {"Excellent", "Good", "Fair", "Low"}
+        assert evaluation.judge_skipped_reason is None
+        metrics = {
+            m.name: m
+            for m in await session.scalars(
+                select(EvaluationMetric).where(EvaluationMetric.evaluation_id == evaluation.id)
+            )
+        }
+        assert set(metrics) == {"G", "C", "F", "K", "Q", "R", "H", "D"}
+        assert metrics["R"].kind == "judge"
+        assert metrics["R"].score == 0.75
+        assert all(m.explanation for m in metrics.values())
+        assert metrics["K"].details["judge_completeness"] == 0.75
+        await session.refresh(report)
+        assert report.overall_score == evaluation.overall_score
+        assert report.cache_eligible is evaluation.cache_eligible
+        failed = (
+            await session.scalars(
+                select(EvaluationMetric.name).where(
+                    EvaluationMetric.evaluation_id == evaluation.id,
+                    EvaluationMetric.passed.is_(False),
+                )
+            )
+        ).all()
+        assert set(failed) <= set(metrics)  # failed checks are queryable
+
+
+async def test_evaluation_replay_does_not_call_the_judge_again(env: dict[str, Any]) -> None:
+    llm = ScriptedLlm()
+    run_id, _, _ = await _run(env, llm)
+    async with env["sessions"]() as session:
+        report_id = await session.scalar(select(Report.id).where(Report.run_id == run_id))
+    state = {
+        "run_id": str(run_id),
+        "user_id": str(env["user"].id),
+        "topic": "t",
+        "mode": "quick",
+        "report_id": str(report_id),
+    }
+    out = await evaluate(cast(Any, state), env["deps"])
+    assert out == {"_details": {"replayed": True}}
+    assert llm.calls["judge"] == 1
 
 
 async def test_ip_literal_url_refused_and_logged(env: dict[str, Any]) -> None:
@@ -612,6 +675,13 @@ async def test_grounding_below_0_3_blocks_the_report(env: dict[str, Any]) -> Non
     kinds = [fields["type"] for _, fields in await env["valkey"].xrange(f"run:{run_id}:events")]
     assert "run_blocked" in kinds
     assert "report_ready" not in kinds
+    async with env["sessions"]() as session:
+        evaluation = await session.scalar(select(Evaluation).where(Evaluation.run_id == run_id))
+    assert evaluation is not None
+    assert evaluation.overall_score == 0
+    assert evaluation.labels[0] == "Blocked by safety gate"
+    assert evaluation.judge_skipped_reason == "report blocked by the output rails"
+    assert not evaluation.cache_eligible
 
 
 async def test_crash_in_writer_resumes_without_duplicates(env: dict[str, Any]) -> None:

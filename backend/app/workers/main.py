@@ -14,6 +14,7 @@ from app.core.logging import configure_logging
 from app.core.settings import Settings, get_settings
 from app.core.valkey import make_valkey
 from app.db.session import make_engine, make_session_factory
+from app.evaluation.config import load_evaluation_config
 from app.guardrails.providers import get_guardrail_provider
 from app.llm.factory import build_llm_client
 from app.llm.usage import UsageRecorder
@@ -90,6 +91,7 @@ async def run() -> None:
             events=RunEventStream(valkey),
             credibility=load_credibility(Path(settings.CREDIBILITY_PATH)),
             modes=load_modes(settings.RESEARCH_MODES_PATH),
+            evaluation=load_evaluation_config(settings.EVALUATION_CONFIG_PATH),
         )
         graph = build_graph(deps, checkpointer)
         consumer = f"{socket.gethostname()}-{os.getpid()}"

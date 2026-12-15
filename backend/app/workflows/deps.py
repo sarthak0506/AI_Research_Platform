@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.settings import Settings
+from app.evaluation.config import EvaluationConfig
 from app.guardrails import GuardrailProvider
 from app.llm.client import LlmClient
 from app.observability.events import RunEventStream
@@ -32,6 +33,7 @@ class GraphDeps:
     modes: dict[str, RunLimits]
     credibility: CredibilityConfig
     guardrails: GuardrailProvider
+    evaluation: EvaluationConfig
     fetch_concurrency: int = 4
     extras: dict[str, Any] = field(default_factory=dict)
 

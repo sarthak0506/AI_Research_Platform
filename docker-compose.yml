@@ -295,6 +295,9 @@ services:
       NLI_MODEL: ${NLI_MODEL}
       CREDIBILITY_PATH: /app/config/credibility.yaml
       RESEARCH_MODES_PATH: /app/config/research_modes.yaml
+      EVALUATION_CONFIG_PATH: /app/config/evaluation.yaml
+      EVALUATION_ENABLED: ${EVALUATION_ENABLED}
+      CACHE_MIN_QUALITY: ${CACHE_MIN_QUALITY}
       PIPELINE_VERSION: ${PIPELINE_VERSION}
       SEARCH_PROVIDER: ${SEARCH_PROVIDER}
       ACADEMIC_SOURCES: ${ACADEMIC_SOURCES}

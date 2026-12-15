@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     PIPELINE_VERSION: str = "1"
     RESEARCH_MODES_PATH: str = "/app/config/research_modes.yaml"
     CREDIBILITY_PATH: str = "/app/config/credibility.yaml"
+    EVALUATION_CONFIG_PATH: str = "/app/config/evaluation.yaml"
+    EVALUATION_ENABLED: bool = True  # False: no judge calls; evidence metrics still run
+    CACHE_MIN_QUALITY: float = 75.0  # spec §17.5: reuse needs an overall score at least this
     RATE_LIMIT_RESEARCH_PER_HOUR: int = Field(default=10, gt=0)
     USER_DAILY_RESEARCH_QUOTA: int = Field(default=10, gt=0)
     USER_DAILY_TOKEN_QUOTA: int = Field(default=300_000, gt=0)

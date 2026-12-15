@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Mode = Literal["quick", "standard", "deep"]
 
@@ -39,6 +39,7 @@ class RunLimits(_Frozen):
     llm_calls: Caps
     wall_clock_limit_s: int
     plan_approval: Literal["disabled", "optional", "enabled_by_default"] = "disabled"
+    judge_calls: int = Field(default=1, ge=0, le=3)  # evaluation: 1 quick, 2 standard, 3 deep
 
 
 @cache

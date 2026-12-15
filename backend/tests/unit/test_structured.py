@@ -1,5 +1,6 @@
 from typing import Any
 
+import app.schemas.evaluation
 import app.schemas.plan  # noqa: F401  (registers planner.plan)
 import pytest
 from app.llm.structured import (
