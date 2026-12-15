@@ -18,13 +18,23 @@ def merge_ids(left: list[str] | None, right: list[str] | None) -> list[str]:
     return list(dict.fromkeys([*(left or []), *(right or [])]))
 
 
+def merge_dicts(
+    left: dict[str, list[str]] | None, right: dict[str, list[str]] | None
+) -> dict[str, list[str]]:
+    """Per-sub-question results from parallel branches; a key's lists are unioned."""
+    out = dict(left or {})
+    for key, ids in (right or {}).items():
+        out[key] = merge_ids(out.get(key), ids)
+    return out
+
+
 class ResearchState(TypedDict):
     run_id: str
     user_id: str
     topic: str
     mode: str
     sub_question_ids: NotRequired[list[str]]
-    candidates_by_sq: NotRequired[dict[str, list[str]]]
+    candidates_by_sq: NotRequired[Annotated[dict[str, list[str]], merge_dicts]]
     source_ids: NotRequired[Annotated[list[str], merge_ids]]
     selected_source_ids: NotRequired[list[str]]
     chunk_ids_by_sq: NotRequired[dict[str, list[str]]]
@@ -33,6 +43,10 @@ class ResearchState(TypedDict):
     verification: NotRequired[dict[str, Any]]
     report_id: NotRequired[str]
     warnings: NotRequired[Annotated[list[dict[str, Any]], operator.add]]
+    # Branch payloads (``Send``): set only in a branch's own input, never merged into the run state
+    sq_id: NotRequired[str]
+    page_budget: NotRequired[int]
+    chunk_ids: NotRequired[list[str]]
     # Later phases fill these (spec §6.3); None until then.
     evaluation: NotRequired[dict[str, Any] | None]
     guardrail_events: NotRequired[list[dict[str, Any]] | None]

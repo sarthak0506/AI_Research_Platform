@@ -57,6 +57,9 @@ def test_alias_params_match_spec(repo_root: Path) -> None:
     # gpt-oss-20b hit the cap (reasoning tokens count) and returned truncated JSON. See
     # docs/plan/open-questions.md #22.
     assert aliases["extractor"]["params"]["max_tokens"] == 2000
+    from app.agents.summarize_agent import EXTRACTOR_MAX_OUT
+
+    assert EXTRACTOR_MAX_OUT == 2000  # the budget estimate uses the same output allowance
     assert aliases["extractor"]["params"]["temperature"] == 0
     assert aliases["moderator"]["params"]["max_tokens"] == 300
 

@@ -1,5 +1,6 @@
 """LlmClient routing against real Valkey (quota, breaker) and an in-process fake gateway."""
 
+import asyncio
 import json
 from collections.abc import Callable
 
@@ -9,7 +10,7 @@ from app.llm.aliases import AliasConfig, LlmConfig, ModelProfile
 from app.llm.breaker import CircuitBreaker
 from app.llm.client import CallContext, GatewayRequestError, LlmClient, NodeError
 from app.llm.quota import QuotaManager
-from app.llm.usage import LlmCallRecord
+from app.llm.usage import LlmCallRecord, current_execution_id
 from app.schemas.plan import ResearchPlan
 from valkey.asyncio import Valkey
 
@@ -225,3 +226,36 @@ async def test_concurrency_capped_per_model(valkey: Valkey, unique: str) -> None
         *[client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX) for _ in range(5)]
     )
     assert peak == 2  # hosted profile: at most 2 calls in flight per process
+
+
+async def test_parallel_calls_never_exceed_slot_2(valkey: Valkey, unique: str) -> None:
+    """The writer runs section calls concurrently; the client's per-model slot caps them at 2."""
+    in_flight = peak = 0
+
+    class SlowGateway(Gateway):
+        async def __call__(self, request: httpx.Request) -> httpx.Response:  # type: ignore[override]
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.05)
+            in_flight -= 1
+            return ok(json.dumps(PLAN))
+
+    client = _client(valkey, unique, SlowGateway({}), [])
+    results = await asyncio.gather(
+        *(client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX) for _ in range(5))
+    )
+    assert len(results) == 5
+    assert peak == 2
+
+
+async def test_calls_attributed_to_the_current_node_execution(valkey: Valkey, unique: str) -> None:
+    records: list[LlmCallRecord] = []
+    client = _client(valkey, unique, Gateway({"groq/large": [ok(json.dumps(PLAN))]}), [], records)
+
+    async def branch(execution_id: str) -> None:
+        current_execution_id.set(execution_id)
+        await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
+
+    await asyncio.gather(branch("exec-a"), branch("exec-b"))
+    assert sorted(r.agent_execution_id or "" for r in records) == ["exec-a", "exec-b"]

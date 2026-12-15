@@ -9,7 +9,6 @@ import hashlib
 import uuid
 from collections import Counter
 from datetime import UTC, datetime
-from itertools import zip_longest
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -174,54 +173,57 @@ async def _ingest(
 
 
 async def search_subquestion(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
-    limits = deps.limits(state["mode"])
+    """One branch per sub-question (``Send``); ``page_budget`` is this branch's share of pages."""
     run_id = uuid.UUID(state["run_id"])
-    sub_questions = await load_sub_questions(deps, state["run_id"])
+    sq_id = uuid.UUID(state["sq_id"])
+    async with deps.sessions() as session:
+        sq = await session.get(SubQuestion, sq_id)
+    if sq is None:
+        raise LookupError(f"sub-question {sq_id} missing; plan_research writes it first")
     failures: Counter[str] = Counter()
-    per_sq = {sq.id: await _candidates(deps, sq, failures) for sq in sub_questions}
+    candidates = await _candidates(deps, sq, failures)
+    order = candidates[: state["page_budget"]]
 
-    # interleave sub-questions so the page budget is shared fairly, then cap pages (spec §4.5)
-    order: list[tuple[uuid.UUID, str, SearchHit]] = []
-    seen: set[str] = set()
-    for row in zip_longest(*[[(sq_id, c, h) for c, h in items] for sq_id, items in per_sq.items()]):
-        for item in row:
-            if item is not None and item[1] not in seen:
-                seen.add(item[1])
-                order.append(item)
-    order = order[: limits.max_pages_fetched]
-
-    existing = await _existing_sources(deps, [c for _, c, _ in order])
-    sem = asyncio.Semaphore(deps.fetch_concurrency)
+    existing = await _existing_sources(deps, [c for c, _ in order])
     skipped: Counter[str] = Counter()
 
     async def one(canonical: str, hit: SearchHit) -> uuid.UUID | None:
         if canonical in existing:
             return existing[canonical]
-        return await _ingest(deps, canonical, hit, sem, skipped)
+        async with deps.url_lock(canonical):
+            if found := await _existing_sources(deps, [canonical]):
+                return found[canonical]
+            return await _ingest(deps, canonical, hit, deps.fetch_semaphore(), skipped)
 
-    source_ids = await asyncio.gather(*(one(c, h) for _, c, h in order))
-    by_sq: dict[str, list[str]] = {str(sq.id): [] for sq in sub_questions}
-    links = []
-    for (sq_id, _, _), source_id in zip(order, source_ids, strict=True):
-        if source_id is not None:
-            by_sq[str(sq_id)].append(str(source_id))
-            links.append({"run_id": run_id, "source_id": source_id, "sub_question_id": sq_id})
-    if links:
+    source_ids = await asyncio.gather(*(one(c, h) for c, h in order))
+    stored = list(dict.fromkeys(s for s in source_ids if s is not None))
+    if stored:
         async with deps.sessions() as session:
-            await session.execute(insert(RunSource).values(links).on_conflict_do_nothing())
+            await session.execute(
+                insert(RunSource)
+                .values(
+                    [{"run_id": run_id, "source_id": s, "sub_question_id": sq_id} for s in stored]
+                )
+                .on_conflict_do_nothing()
+            )
             await session.commit()
-
     warnings: list[dict[str, Any]] = []
     if skipped:
         warnings.append(
-            {"code": "pages_skipped", "count": sum(skipped.values()), "reasons": dict(skipped)}
+            {
+                "code": "pages_skipped",
+                "sub_question": sq.sq_key,
+                "count": sum(skipped.values()),
+                "reasons": dict(skipped),
+            }
         )
     if failures:
-        warnings.append({"code": "search_provider_errors", "errors": dict(failures)})
-    stored = [s for s in dict.fromkeys(str(s) for s in source_ids if s is not None)]
+        warnings.append(
+            {"code": "search_provider_errors", "sub_question": sq.sq_key, "errors": dict(failures)}
+        )
     return {
-        "source_ids": stored,
-        "candidates_by_sq": by_sq,
+        "source_ids": [str(s) for s in stored],
+        "candidates_by_sq": {str(sq_id): [str(s) for s in stored]},
         "warnings": warnings,
         "_details": {
             "candidates": len(order),

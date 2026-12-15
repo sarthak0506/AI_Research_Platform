@@ -11,8 +11,9 @@ import math
 import re
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,6 +24,7 @@ from app.db.models import (
     AgentExecution,
     Claim,
     Finding,
+    LlmCall,
     Report,
     ResearchRun,
     RunSource,
@@ -31,6 +33,7 @@ from app.db.models import (
 )
 from app.db.session import make_engine, make_session_factory
 from app.llm.client import LlmClient, LlmResult
+from app.llm.usage import current_execution_id
 from app.observability.events import RunEventStream
 from app.prompts.registry import PromptRegistry
 from app.schemas.plan import PlanScope, ResearchPlan, SubQuestion
@@ -43,6 +46,7 @@ from app.schemas.research import (
     WriterSections,
 )
 from app.tools.fetch import FetchResult
+from app.tools.ml_client import MlServiceError
 from app.tools.search.base import SearchHit
 from app.workers.queue import Job
 from app.workers.research_worker import JobOutcome
@@ -64,14 +68,24 @@ PAGE_MARKER = "UNTRUSTEDPAGETEXT"
 class ScriptedLlm:
     """Deterministic stand-in for the gateway. It never invents quotes: it copies them."""
 
-    def __init__(self, fail_writer_once: bool = False) -> None:
+    def __init__(
+        self,
+        fail_writer_once: bool = False,
+        n_sq: int = 3,
+        same_queries: bool = False,
+        on_call: Callable[[str], Awaitable[None]] | None = None,
+    ) -> None:
         self.calls: Counter[str] = Counter()
         self.fail_writer_once = fail_writer_once
+        self.n_sq, self.same_queries = n_sq, same_queries
+        self.on_call = on_call  # e.g. records llm_calls rows so budgets see usage
 
     async def complete(
         self, alias: str, messages: list[dict[str, str]], schema: type[Any], *, ctx: Any
     ) -> LlmResult[Any]:
         self.calls[alias] += 1
+        if self.on_call is not None:
+            await self.on_call(alias)
         user = messages[-1]["content"]
         if alias == "planner":
             out: Any = ResearchPlan(
@@ -81,9 +95,9 @@ class ScriptedLlm:
                     SubQuestion(
                         id=f"sq{i}",
                         q=f"How is rooftop solar adoption changing, aspect {i}?",
-                        queries=[f"rooftop solar aspect {i}"],
+                        queries=[f"rooftop solar aspect {0 if self.same_queries else i}"],
                     )
-                    for i in range(1, 4)
+                    for i in range(1, self.n_sq + 1)
                 ],
                 source_needs=[],
             )
@@ -229,6 +243,19 @@ class HashEmbedder:
         return True
 
 
+class FlakyEmbedder(HashEmbedder):
+    """Fails the ranker's sub-question embedding (texts ending in "?") a set number of times."""
+
+    def __init__(self, failures: int, error: Exception) -> None:
+        self.failures, self.error = failures, error
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if self.failures and any(t.endswith("?") for t in texts):
+            self.failures -= 1
+            raise self.error
+        return await super().embed(texts)
+
+
 @pytest_asyncio.fixture
 async def env(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
     settings = Settings()
@@ -254,7 +281,13 @@ async def env(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
 
 
 async def _run(
-    env: dict[str, Any], llm: ScriptedLlm, deliveries: int = 1, run_id: uuid.UUID | None = None
+    env: dict[str, Any],
+    llm: ScriptedLlm,
+    deliveries: int = 1,
+    run_id: uuid.UUID | None = None,
+    mode: str = "quick",
+    embedder: HashEmbedder | None = None,
+    started_ago_s: float | None = None,
 ) -> tuple[uuid.UUID, JobOutcome | Exception, HtmlFetcher]:
     sessions = env["sessions"]
     if run_id is None:
@@ -266,7 +299,12 @@ async def _run(
                     user_id=env["user"].id,
                     topic_masked="Rooftop solar adoption trends",
                     topic_hash="t",
-                    mode="quick",
+                    mode=mode,
+                    started_at=(
+                        datetime.now(UTC) - timedelta(seconds=started_ago_s)
+                        if started_ago_s is not None
+                        else None
+                    ),
                 )
             )
             await session.commit()
@@ -278,7 +316,7 @@ async def _run(
         prompts=PromptRegistry(),
         providers=[FixedSearch(env["tag"])],
         fetcher=cast(Any, fetcher),
-        ml=cast(Any, HashEmbedder()),
+        ml=cast(Any, embedder or HashEmbedder()),
         events=RunEventStream(env["valkey"]),
         modes=load_modes(str(CONFIG_DIR / "research_modes.yaml")),
     )
@@ -418,3 +456,202 @@ async def test_reused_sources_are_not_fetched_again(env: dict[str, Any]) -> None
     _, outcome, fetcher = await _run(env, ScriptedLlm())
     assert outcome == JobOutcome.COMPLETED
     assert fetcher.fetched == []  # same canonical URLs: stored chunks reused across runs
+
+
+async def _branches(env: dict[str, Any], run_id: uuid.UUID, node: str) -> list[dict[str, Any]]:
+    async with env["sessions"]() as session:
+        rows = await session.scalars(
+            select(AgentExecution.details).where(
+                AgentExecution.run_id == run_id, AgentExecution.node == node
+            )
+        )
+        return list(rows)
+
+
+async def test_standard_fans_out_5_branches(env: dict[str, Any]) -> None:
+    llm = ScriptedLlm(n_sq=5)
+    run_id, outcome, fetcher = await _run(env, llm, mode="standard")
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    search = await _branches(env, run_id, "search_subquestion")
+    summarize = await _branches(env, run_id, "summarize")
+    assert len(search) == 5
+    assert len({d["sub_question_id"] for d in search}) == 5
+    assert len(summarize) == 5
+    assert llm.calls["extractor"] == 5
+    assert sum(d["candidates"] for d in search) <= 30  # standard: max_pages_fetched shared
+    assert len(fetcher.fetched) == len(set(fetcher.fetched))
+
+
+async def test_branch_results_merge_without_duplicates(env: dict[str, Any]) -> None:
+    llm = ScriptedLlm(same_queries=True)  # all 3 branches find the same 5 pages
+    run_id, outcome, fetcher = await _run(env, llm)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert sorted(fetcher.fetched) == sorted(set(fetcher.fetched))  # each page fetched once
+    branches = await _branches(env, run_id, "search_subquestion")
+    assert [d["sources"] for d in branches] == [len(set(fetcher.fetched))] * 3
+    async with env["sessions"]() as session:
+        links = (
+            await session.execute(
+                select(RunSource.source_id, RunSource.sub_question_id).where(
+                    RunSource.run_id == run_id
+                )
+            )
+        ).all()
+        sources = {s for s, _ in links}
+        assert len(links) == len(set(links))
+        # one row per source; sub_question_id is the first branch that found it (the per-branch
+        # lists live in the run state's candidates_by_sq)
+        stored = await session.scalar(
+            select(func.count()).select_from(Source).where(Source.id.in_(sources))
+        )
+        assert stored == len(sources)  # one row per canonical URL across branches
+        assert len(sources) <= 5
+        findings = list(await session.scalars(select(Finding.id).where(Finding.run_id == run_id)))
+        assert findings
+        assert len(findings) == len(set(findings))
+
+
+def _usage(
+    env: dict[str, Any], run_id: list[uuid.UUID], tokens: int
+) -> Callable[[str], Awaitable[None]]:
+    """on_call hook: each stub call is recorded as a real llm_calls row of ``tokens`` tokens."""
+
+    async def record(alias: str) -> None:
+        execution = current_execution_id.get()
+        async with env["sessions"]() as session:
+            session.add(
+                LlmCall(
+                    run_id=run_id[0],
+                    node=alias,
+                    alias=alias,
+                    provider="stub",
+                    model="stub/scripted",
+                    status="ok",
+                    input_tokens=tokens // 2,
+                    output_tokens=tokens - tokens // 2,
+                    agent_execution_id=uuid.UUID(execution) if execution else None,
+                )
+            )
+            await session.commit()
+
+    return record
+
+
+async def _new_run(env: dict[str, Any], mode: str = "quick") -> uuid.UUID:
+    run_id = uuid.uuid4()
+    async with env["sessions"]() as session:
+        session.add(
+            ResearchRun(
+                id=run_id,
+                user_id=env["user"].id,
+                topic_masked="Rooftop solar adoption trends",
+                topic_hash="t",
+                mode=mode,
+                started_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+    return run_id
+
+
+async def test_token_cap_triggers_degraded_path_and_warning(env: dict[str, Any]) -> None:
+    run_id = await _new_run(env)
+    # quick: 60k token cap. Plan 15k; three parallel extractions 15k each; the writer cannot fit.
+    llm = ScriptedLlm(on_call=_usage(env, [run_id], tokens=15_000))
+    _, outcome, _ = await _run(env, llm, run_id=run_id)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    assert llm.calls["writer"] == 0
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        assert run.status == "completed_with_warnings"
+        budget = [w for w in run.warnings if w["code"] == "budget_warning"]
+        assert budget[0]["action"] == "evidence_list_report"
+        assert budget[0]["reason"] == "token_cap"
+        report = await session.scalar(select(Report).where(Report.run_id == run_id))
+        assert report is not None
+        assert "listed as extracted, without synthesis" in report.markdown
+        assert "[1]" in report.markdown  # every listed finding keeps its citation
+        per_node = dict(
+            (
+                await session.execute(
+                    select(AgentExecution.node, func.sum(AgentExecution.llm_calls))
+                    .where(AgentExecution.run_id == run_id)
+                    .group_by(AgentExecution.node)
+                )
+            ).all()
+        )
+        assert per_node["summarize"] == 3  # calls attributed to their own branch executions
+
+
+async def test_wall_clock_limit_finalises_with_disclosure(env: dict[str, Any]) -> None:
+    run_id = await _new_run(env)
+
+    async def slow_extraction(alias: str) -> None:
+        if alias == "extractor":  # as if extraction had taken the rest of the 300 s
+            async with env["sessions"]() as session:
+                run = await session.get(ResearchRun, run_id)
+                assert run is not None
+                run.started_at = datetime.now(UTC) - timedelta(seconds=301)
+                await session.commit()
+
+    llm = ScriptedLlm(on_call=slow_extraction)
+    _, outcome, _ = await _run(env, llm, run_id=run_id)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        assert run.status == "completed_with_warnings"
+        reasons = {w.get("reason") for w in run.warnings if w["code"] == "budget_warning"}
+        assert "wall_clock_limit" in reasons
+        report = await session.scalar(select(Report).where(Report.run_id == run_id))
+        assert report is not None
+        assert "wall clock limit before the narrative report" in report.markdown
+
+
+async def test_quick_call_cap_15(env: dict[str, Any]) -> None:
+    run_id = await _new_run(env)
+    record = _usage(env, [run_id], tokens=100)
+    for _ in range(14):  # as if earlier attempts had used 14 of the 15 calls
+        await record("planner")
+    llm = ScriptedLlm(on_call=record)
+    _, outcome, _ = await _run(env, llm, run_id=run_id)
+    assert outcome == JobOutcome.FAILED
+    async with env["sessions"]() as session:
+        run = await session.get(ResearchRun, run_id)
+        assert run is not None
+        assert (run.status, run.error_code) == ("failed", "llm_call_cap")
+        calls = await session.scalar(
+            select(func.count()).select_from(LlmCall).where(LlmCall.run_id == run_id)
+        )
+        assert calls == 15  # the planner's call was the last one
+
+
+async def test_transient_error_retried_3_times(env: dict[str, Any]) -> None:
+    flaky = FlakyEmbedder(failures=2, error=MlServiceError("ml-service 503"))
+    run_id, outcome, _ = await _run(env, ScriptedLlm(), embedder=flaky)
+    assert outcome == JobOutcome.COMPLETED, await _trace(env, run_id)
+    async with env["sessions"]() as session:
+        attempts = list(
+            await session.scalars(
+                select(AgentExecution.status)
+                .where(AgentExecution.run_id == run_id, AgentExecution.node == "rank_and_select")
+                .order_by(AgentExecution.started_at)
+            )
+        )
+    assert attempts == ["failed", "failed", "completed"]
+
+
+async def test_non_transient_not_retried(env: dict[str, Any]) -> None:
+    flaky = FlakyEmbedder(failures=1, error=ValueError("bad vector"))
+    run_id, outcome, _ = await _run(env, ScriptedLlm(), embedder=flaky)
+    assert isinstance(outcome, ValueError)  # left pending for redelivery, not retried in place
+    async with env["sessions"]() as session:
+        attempts = list(
+            await session.scalars(
+                select(AgentExecution.status).where(
+                    AgentExecution.run_id == run_id, AgentExecution.node == "rank_and_select"
+                )
+            )
+        )
+    assert attempts == ["failed"]

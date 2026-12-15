@@ -8,16 +8,23 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.agents.search_agent import load_sub_questions
-from app.db.models import Finding, Source, SourceChunk
+from app.db.models import Finding, Source, SourceChunk, SubQuestion
 from app.llm.client import CallContext, NodeError
 from app.reports.renderer import strip_urls
 from app.research.quotes import QUOTE_MIN_SCORE, normalize, numbers_in_quote, quote_match_score
 from app.schemas.research import ExtractedFinding, ExtractedFindings
+from app.tools.extract import estimate_tokens
+from app.workflows.budget import (
+    WRITER_RESERVE_CALLS,
+    WRITER_RESERVE_S,
+    WRITER_RESERVE_TOKENS,
+    load_budget,
+)
 from app.workflows.deps import GraphDeps
 from app.workflows.state import ResearchState, stable_id
 
 MAX_FINDINGS_PER_CALL = 6
+EXTRACTOR_MAX_OUT = 2000  # config/llm.yaml extractor max_tokens (repo test keeps them equal)
 MAX_QUOTE_CHARS = 300  # spec §5.2
 MAX_STATEMENT_CHARS = 400
 
@@ -38,13 +45,15 @@ def _check(finding: ExtractedFinding, chunk_text: str) -> tuple[float, str | Non
 
 
 async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
+    """One branch per sub-question (``Send``) with that sub-question's selected chunk ids."""
     run_id = uuid.UUID(state["run_id"])
-    chunk_ids_by_sq = state.get("chunk_ids_by_sq", {})
     kept: list[str] = []
     dropped: Counter[str] = Counter()
     warnings: list[dict[str, Any]] = []
-    for sq in await load_sub_questions(deps, state["run_id"]):
-        ids = [uuid.UUID(c) for c in chunk_ids_by_sq.get(str(sq.id), [])]
+    async with deps.sessions() as session:
+        sq_row = await session.get(SubQuestion, uuid.UUID(state["sq_id"]))
+    for sq in [sq_row] if sq_row is not None else []:
+        ids = [uuid.UUID(c) for c in state["chunk_ids"]]
         if not ids:
             continue
         async with deps.sessions() as session:
@@ -69,6 +78,14 @@ async def summarize(state: ResearchState, deps: GraphDeps) -> dict[str, Any]:
                 ],
             },
         )
+        budget = await load_budget(deps, state["run_id"], state["mode"])
+        need = estimate_tokens(" ".join(m["content"] for m in prompt.messages)) + EXTRACTOR_MAX_OUT
+        if not budget.can_afford(
+            1 + WRITER_RESERVE_CALLS, need + WRITER_RESERVE_TOKENS, WRITER_RESERVE_S
+        ):
+            reason = budget.exhausted() or "reserve_for_writer"
+            warnings.append(budget.as_warning(reason, f"skipped_extraction:{sq.sq_key}"))
+            continue
         ctx = CallContext(
             node="summarize",
             run_id=state["run_id"],

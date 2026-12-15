@@ -20,6 +20,7 @@ class LlmCall(Base):
     # FK to research_runs is added when that table exists (Phase 3).
     run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
     node: Mapped[str] = mapped_column(String(64))
+    agent_execution_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
     alias: Mapped[str] = mapped_column(String(64))
     provider: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(128))

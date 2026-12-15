@@ -4,12 +4,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import RetryPolicy, Send
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+from valkey.exceptions import ConnectionError as ValkeyConnectionError
 
 from app.agents.planner import plan_research
 from app.agents.ranker import rank_and_select
@@ -18,6 +22,7 @@ from app.agents.summarize_agent import summarize
 from app.agents.verifier_agent import verify
 from app.agents.writer_agent import write_report
 from app.core.settings import Settings
+from app.tools.ml_client import MlServiceError
 from app.workflows.deps import GraphDeps
 from app.workflows.instrument import instrument
 from app.workflows.nodes.persist import persist
@@ -25,7 +30,31 @@ from app.workflows.state import ResearchState
 
 CHECKPOINT_SCHEMA = "langgraph"
 
-# P3 edges (spec plan T3.9); P4 adds the gap loop and parallel branches without renaming nodes
+# I/O nodes are retried on transient errors (plan T4.7); LLM nodes are not: the client already
+# retries and falls back per call, and the runner redelivers when every model is unavailable.
+IO_NODES = frozenset({"search_subquestion", "rank_and_select", "persist"})
+
+
+def is_transient(exc: BaseException) -> bool:
+    """Failures worth retrying in place: the service may answer on the next attempt."""
+    if isinstance(exc, MlServiceError | httpx.TransportError | ValkeyConnectionError):
+        return True
+    if isinstance(exc, OperationalError | InterfaceError):
+        return True
+    return isinstance(exc, DBAPIError) and exc.connection_invalidated
+
+
+RETRY = RetryPolicy(
+    max_attempts=3,
+    initial_interval=1.0,
+    backoff_factor=2.0,
+    max_interval=30.0,
+    jitter=True,
+    retry_on=is_transient,
+)
+
+
+# Node name, agent label, function. Edges are in ``build_graph``.
 NODES = [
     ("plan_research", "planner", plan_research),
     ("search_subquestion", "search", search_subquestion),
@@ -41,13 +70,55 @@ def build_graph(
     deps: GraphDeps, checkpointer: BaseCheckpointSaver[Any] | None
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     builder: StateGraph[Any] = StateGraph(ResearchState)
-    previous = START
     for name, agent, fn in NODES:
-        builder.add_node(name, instrument(name, agent, fn, deps))  # type: ignore[call-overload]
-        builder.add_edge(previous, name)
-        previous = name
-    builder.add_edge(previous, END)
+        builder.add_node(  # type: ignore[call-overload]
+            name,
+            instrument(name, agent, fn, deps),
+            retry_policy=RETRY if name in IO_NODES else None,
+        )
+    builder.add_edge(START, "plan_research")
+    builder.add_conditional_edges(
+        "plan_research", lambda s: fan_out_search(s, deps), ["search_subquestion"]
+    )
+    builder.add_edge("search_subquestion", "rank_and_select")
+    builder.add_conditional_edges(
+        "rank_and_select", fan_out_summarize, ["summarize", "write_report"]
+    )
+    builder.add_edge("summarize", "write_report")
+    builder.add_edge("write_report", "verify")
+    builder.add_edge("verify", "persist")
+    builder.add_edge("persist", END)
     return builder.compile(checkpointer=checkpointer)
+
+
+def _base(state: ResearchState) -> dict[str, Any]:
+    return {k: state[k] for k in ("run_id", "user_id", "topic", "mode")}
+
+
+def page_budgets(total: int, branches: int) -> list[int]:
+    """Split the mode's page cap across sub-questions; earlier ones get the remainder."""
+    base, extra = divmod(total, branches)
+    return [base + (1 if i < extra else 0) for i in range(branches)]
+
+
+def fan_out_search(state: ResearchState, deps: GraphDeps) -> list[Send]:
+    """One search branch per sub-question (3/5/8 by mode), run in parallel (spec §6.2)."""
+    sq_ids = state.get("sub_question_ids", [])
+    budgets = page_budgets(deps.limits(state["mode"]).max_pages_fetched, max(1, len(sq_ids)))
+    return [
+        Send("search_subquestion", _base(state) | {"sq_id": sq, "page_budget": budget})
+        for sq, budget in zip(sq_ids, budgets, strict=True)
+    ]
+
+
+def fan_out_summarize(state: ResearchState) -> list[Send] | str:
+    """One extraction branch per sub-question that has selected chunks."""
+    sends = [
+        Send("summarize", _base(state) | {"sq_id": sq, "chunk_ids": ids})
+        for sq, ids in state.get("chunk_ids_by_sq", {}).items()
+        if ids
+    ]
+    return sends or "write_report"
 
 
 def checkpoint_conninfo(settings: Settings, role: str = "app_rw") -> str:

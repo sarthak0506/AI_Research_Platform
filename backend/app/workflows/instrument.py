@@ -10,6 +10,8 @@ import structlog
 from sqlalchemy import func, select, update
 
 from app.db.models import AgentExecution, LlmCall, ResearchRun
+from app.llm.usage import current_execution_id
+from app.workflows.budget import ABORT_WHEN_EXHAUSTED, load_budget
 from app.workflows.deps import GraphDeps
 from app.workflows.state import ResearchState
 
@@ -26,25 +28,27 @@ class RunAborted(Exception):
         self.code = code
 
 
-async def run_usage(deps: GraphDeps, run_id: str, node: str | None = None) -> tuple[int, int]:
-    """(llm calls, tokens) recorded for a run, optionally for one node."""
+async def run_usage(
+    deps: GraphDeps, run_id: str, execution_id: uuid.UUID | None = None
+) -> tuple[int, int]:
+    """(llm calls, tokens) recorded for a run, optionally for one node execution (one branch)."""
     query = select(
         func.count(), func.coalesce(func.sum(LlmCall.input_tokens + LlmCall.output_tokens), 0)
     ).where(LlmCall.run_id == uuid.UUID(run_id))
-    if node is not None:
-        query = query.where(LlmCall.node == node)
+    if execution_id is not None:
+        query = query.where(LlmCall.agent_execution_id == execution_id)
     async with deps.sessions() as session:
         calls, tokens = (await session.execute(query)).one()
     return int(calls), int(tokens)
 
 
-async def check_budget(deps: GraphDeps, state: ResearchState) -> None:
-    limits = deps.limits(state["mode"])
-    calls, tokens = await run_usage(deps, state["run_id"])
-    if calls >= limits.llm_calls.hard_cap:
-        raise RunAborted("llm_call_cap", f"{calls} LLM calls reached the {state['mode']} cap")
-    if tokens >= limits.tokens.hard_cap:
-        raise RunAborted("token_cap", f"{tokens} tokens reached the {state['mode']} cap")
+async def check_budget(deps: GraphDeps, state: ResearchState, node: str) -> None:
+    """Evidence-gathering nodes abort when a limit is reached; later nodes degrade instead."""
+    if node not in ABORT_WHEN_EXHAUSTED:
+        return
+    budget = await load_budget(deps, state["run_id"], state["mode"])
+    if reason := budget.exhausted():
+        raise RunAborted(reason, f"{reason} reached before any evidence was gathered")
 
 
 def instrument(
@@ -52,16 +56,21 @@ def instrument(
 ) -> Callable[[ResearchState], Awaitable[dict[str, Any]]]:
     async def node(state: ResearchState) -> dict[str, Any]:
         run_id = state["run_id"]
-        await check_budget(deps, state)
-        await deps.events.append(run_id, "node_started", {"node": name})
+        await check_budget(deps, state, name)
+        label = {"node": name} | ({"sub_question_id": state["sq_id"]} if "sq_id" in state else {})
+        await deps.events.append(run_id, "node_started", label)
         async with deps.sessions() as session:
             execution = AgentExecution(
-                run_id=uuid.UUID(run_id), node=name, agent=agent, status="running"
+                run_id=uuid.UUID(run_id),
+                node=name,
+                agent=agent,
+                status="running",
+                details={k: v for k, v in label.items() if k != "node"},
             )
             session.add(execution)
             await session.commit()
         started = time.monotonic()
-        calls_before, tokens_before = await run_usage(deps, run_id, name)
+        token = current_execution_id.set(str(execution.id))
         try:
             result = await fn(state, deps)
         except Exception as exc:
@@ -73,16 +82,20 @@ def instrument(
                 {},
                 error=f"{type(exc).__name__}: {exc}"[:500],
             )
-            await deps.events.append(
-                run_id, "node_failed", {"node": name, "error": type(exc).__name__}
-            )
+            await deps.events.append(run_id, "node_failed", label | {"error": type(exc).__name__})
             raise
+        finally:
+            current_execution_id.reset(token)
+        for warning in result.get("warnings", []):
+            if warning.get("code") == "budget_warning":
+                await deps.events.append(run_id, "budget_warning", label | warning)
         details = result.pop("_details", {})
-        calls, tokens = await run_usage(deps, run_id, name)
-        details |= {"llm_calls": calls - calls_before, "tokens": tokens - tokens_before}
+        calls, tokens = await run_usage(deps, run_id, execution.id)
+        details = {k: v for k, v in label.items() if k != "node"} | details
+        details |= {"llm_calls": calls, "tokens": tokens}
         duration_ms = await _finish(deps, execution.id, started, "completed", details)
         await deps.events.append(
-            run_id, "node_completed", {"node": name, "duration_ms": duration_ms, **details}
+            run_id, "node_completed", label | {"duration_ms": duration_ms} | details
         )
         return result
 

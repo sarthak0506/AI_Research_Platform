@@ -1,5 +1,6 @@
 """Usage recording for every gateway call: tokens, latency, status, estimated cost (spec §13.2)."""
 
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
@@ -10,6 +11,10 @@ from app.db.models.llm import LlmCall
 from app.llm.aliases import ModelProfile
 
 log = structlog.get_logger(__name__)
+
+# Set by the graph node wrapper; asyncio tasks copy it, so parallel branches attribute their own
+# calls (``llm_calls.agent_execution_id``).
+current_execution_id: ContextVar[str | None] = ContextVar("current_execution_id", default=None)
 
 
 @dataclass(frozen=True)
@@ -30,6 +35,7 @@ class LlmCallRecord:
     prompt_name: str | None = None
     prompt_version: str | None = None
     gateway_request_id: str | None = None
+    agent_execution_id: str | None = None
 
 
 def provider_of(model_id: str) -> str:

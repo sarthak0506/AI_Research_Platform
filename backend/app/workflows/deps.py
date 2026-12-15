@@ -1,5 +1,7 @@
 """Everything a node needs, built once per worker process."""
 
+import asyncio
+import weakref
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,5 +31,23 @@ class GraphDeps:
     fetch_concurrency: int = 4
     extras: dict[str, Any] = field(default_factory=dict)
 
+    _fetch_sem: asyncio.Semaphore | None = None
+    _url_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = field(
+        default_factory=weakref.WeakValueDictionary
+    )
+
     def limits(self, mode: str) -> RunLimits:
         return self.modes[mode]
+
+    def url_lock(self, canonical_url: str) -> asyncio.Lock:
+        """Parallel branches that find the same page fetch it once (the second reuses the row)."""
+        lock = self._url_locks.get(canonical_url)
+        if lock is None:  # entries vanish once no branch holds the lock: no unbounded growth
+            lock = self._url_locks[canonical_url] = asyncio.Lock()
+        return lock
+
+    def fetch_semaphore(self) -> asyncio.Semaphore:
+        """Shared by all search branches of this worker: bounds concurrent page fetches."""
+        if self._fetch_sem is None:
+            self._fetch_sem = asyncio.Semaphore(self.fetch_concurrency)
+        return self._fetch_sem

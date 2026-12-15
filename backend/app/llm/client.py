@@ -25,7 +25,7 @@ from app.llm.structured import (
     schema_name,
     strict_json_schema,
 )
-from app.llm.usage import LlmCallRecord, estimate_cost_usd, provider_of
+from app.llm.usage import LlmCallRecord, current_execution_id, estimate_cost_usd, provider_of
 
 Messages = list[dict[str, str]]
 HOSTED_CONCURRENCY = 2
@@ -290,6 +290,7 @@ class LlmClient:
                 gateway_request_id=(
                     response.headers.get("x-bifrost-request-id") if response is not None else None
                 ),
+                agent_execution_id=current_execution_id.get(),
             )
         )
 
