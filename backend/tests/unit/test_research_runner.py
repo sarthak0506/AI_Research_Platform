@@ -96,6 +96,24 @@ async def test_llm_unavailable_is_retried_until_the_last_delivery() -> None:
     assert failures[0][0] == "llm_unavailable"
 
 
+class _BrokenGraph(_Graph):
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("bug in a node")
+
+
+@pytest.mark.asyncio
+async def test_unexpected_error_ends_the_run_on_the_last_delivery() -> None:
+    failures: list[tuple[str, str]] = []
+    handler, _ = _handler(failures)
+    handler.graph = _BrokenGraph()
+    with pytest.raises(RuntimeError):  # left pending: the next claim resumes from the checkpoint
+        await handler(Job(entry_id="1-0", run_id=RUN_ID, kind="start", deliveries=1))
+    assert failures == []
+    outcome = await handler(Job(entry_id="1-0", run_id=RUN_ID, kind="start", deliveries=2))
+    assert outcome == JobOutcome.FAILED
+    assert failures == [("internal_error", "RuntimeError")]
+
+
 def _finding(quote: str, statement: str = "A statement about the chunk text.") -> ExtractedFinding:
     return ExtractedFinding(
         chunk_ref="C1",

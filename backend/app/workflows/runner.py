@@ -137,7 +137,7 @@ class ResearchJobHandler:
             await self._fail(job, "llm_request_rejected", str(exc)[:300])
             return JobOutcome.FAILED
         except Exception as exc:
-            if job.deliveries >= self.max_deliveries:
+            if job.deliveries + 1 >= self.max_deliveries:  # the next claim is dead-lettered
                 await self._fail(job, "internal_error", type(exc).__name__)
                 return JobOutcome.FAILED
             log.exception("run_attempt_failed", run_id=job.run_id, attempt=job.deliveries)
