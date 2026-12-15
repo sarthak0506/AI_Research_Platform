@@ -124,3 +124,18 @@ def test_windows_overlap_and_stop_at_limit(
 def test_softmax_column_is_stable_and_picks_the_label() -> None:
     logits = np.array([[1000.0, 1000.0], [0.0, np.log(3.0)]])
     assert softmax_column(logits, 1).tolist() == pytest.approx([0.5, 0.75])
+
+
+def test_entities_in_request_order(gate: LoaderGate[FakeEmbedder]) -> None:
+    gate.release()
+    with serve(gate) as client:
+        texts = ["GenAI jobs in India 2024", "no entities"]
+        response = client.post("/entities", json={"texts": texts})
+    assert response.status_code == 200
+    assert response.json() == {
+        "results": [
+            {"entities": [{"label": "place", "text": "India"}, {"label": "date", "text": "2024"}]},
+            {"entities": []},
+        ],
+        "model": FAKE_PII_MODEL,
+    }

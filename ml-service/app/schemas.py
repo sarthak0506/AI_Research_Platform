@@ -134,3 +134,17 @@ class PiiResult(BaseModel):
 class PiiResponse(BaseModel):
     results: list[PiiResult]
     model: str
+
+
+class NamedEntity(BaseModel):
+    label: str  # place | group | org | date
+    text: str
+
+
+class EntitiesResult(BaseModel):
+    entities: list[NamedEntity]
+
+
+class EntitiesResponse(BaseModel):
+    results: list[EntitiesResult]
+    model: str

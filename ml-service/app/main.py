@@ -10,6 +10,8 @@ Run with `uvicorn app.main:create_app --factory`. Endpoints:
   characters before embedding. 503 while the model is not loaded.
 - `POST /injection/classify {texts}`: `{scores, model}`, P(prompt injection) per text (the
   highest over up to 8 overlapping 512-token windows). 1 to 32 texts, each cut to 16 000 chars.
+- `POST /entities {texts}`: `{results: [{entities: [{label, text}]}], model}`: places,
+  groups, organisations and dates (spaCy NER via the PII pipeline), for the semantic cache.
 - `POST /pii/mask {texts}`: `{results: [{masked, entities}], model}`: contact and identity
   numbers (email, phone, card, IBAN, US SSN, Indian IDs) replaced by `<ENTITY>`; names and
   places are kept (ADR-0004). 1 to 32 texts, each cut to 16 000 chars.
@@ -41,9 +43,12 @@ from app.schemas import (
     MAX_GUARD_TEXT_CHARS,
     EmbedRequest,
     EmbedResponse,
+    EntitiesResponse,
+    EntitiesResult,
     ErrorResponse,
     GuardTextsRequest,
     InjectionResponse,
+    NamedEntity,
     NliRequest,
     NliResponse,
     NliResult,
@@ -204,6 +209,32 @@ def create_app(
         async with gates[injection.kind]:
             scores = await asyncio.to_thread(model.scores, texts)
         return InjectionResponse(scores=scores, model=model.model_name)
+
+    @app.post(
+        "/entities",
+        response_model=EntitiesResponse,
+        responses={503: {"model": ErrorResponse, "description": "Model not loaded"}},
+    )
+    async def entities(body: GuardTextsRequest) -> EntitiesResponse:
+        """Places, groups, organisations and dates in 1-32 short texts (spaCy NER, the PII
+        model's pipeline). Used by the semantic cache so "India" never matches "US"."""
+        model = loaded(pii)
+        texts = [t[:MAX_GUARD_TEXT_CHARS] for t in body.texts]
+
+        def run() -> list[EntitiesResult]:
+            return [
+                EntitiesResult(
+                    entities=[
+                        NamedEntity(label=label, text=value)
+                        for label, value in model.named_entities(text)
+                    ]
+                )
+                for text in texts
+            ]
+
+        async with gates[pii.kind]:
+            results = await asyncio.to_thread(run)
+        return EntitiesResponse(results=results, model=model.model_name)
 
     @app.post(
         "/pii/mask",

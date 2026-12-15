@@ -55,6 +55,23 @@ class PiiModel(Protocol):
 
     def analyze(self, text: str) -> list[PiiSpan]: ...
 
+    def named_entities(self, text: str) -> list[tuple[str, str]]: ...
+
+
+ENTITY_KINDS = {
+    "GPE": "place",
+    "LOC": "place",
+    "LOCATION": "place",
+    "NORP": "group",
+    "NRP": "group",
+    "ORG": "org",
+    "ORGANIZATION": "org",
+    "DATE": "date",
+    "DATE_TIME": "date",
+}
+"""spaCy labels, and Presidio's names for them, mapped to the four kinds the semantic cache's
+entity guard compares."""
+
 
 def merge_spans(spans: list[PiiSpan]) -> list[PiiSpan]:
     """Non-overlapping spans: where two overlap, the higher score wins, then the longer span."""
@@ -118,6 +135,14 @@ class PresidioPii:
     def entities(self) -> list[str]:
         supported = set(self._analyzer.get_supported_entities(language=LANGUAGE))
         return [e for e in MASKED_ENTITIES if e in supported]
+
+    def named_entities(self, text: str) -> list[tuple[str, str]]:
+        """(kind, text) for places, groups, organisations and dates, from the same
+        pipeline Presidio already loaded (no second model in memory)."""
+        artifacts = self._analyzer.nlp_engine.process_text(text, LANGUAGE)
+        return [
+            (ENTITY_KINDS[e.label_], e.text) for e in artifacts.entities if e.label_ in ENTITY_KINDS
+        ]
 
     def analyze(self, text: str) -> list[PiiSpan]:
         results = self._analyzer.analyze(

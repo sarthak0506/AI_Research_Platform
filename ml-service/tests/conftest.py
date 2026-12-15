@@ -75,6 +75,14 @@ class FakePiiModel:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
+    def named_entities(self, text: str) -> list[tuple[str, str]]:
+        """Capitalised words after "in" are places; four-digit numbers are dates."""
+        import re
+
+        return [("place", m) for m in re.findall(r"\bin ([A-Z][a-z]+)", text)] + [
+            ("date", y) for y in re.findall(r"\b\d{4}\b", text)
+        ]
+
     def analyze(self, text: str) -> list[PiiSpan]:
         self.calls.append(text)
         spans = []

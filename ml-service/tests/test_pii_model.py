@@ -89,3 +89,11 @@ def test_only_masked_entities_are_requested(pii: PresidioPii) -> None:
     assert "PERSON" not in pii.entities()
     assert "LOCATION" not in pii.entities()
     assert {"IN_AADHAAR", "IN_PAN", "IN_GSTIN"} <= set(pii.entities())
+
+
+def test_named_entities_tell_india_from_the_us(pii: PresidioPii) -> None:
+    india = pii.named_entities("Impact of generative AI on employment in India in 2024")
+    us = pii.named_entities("Impact of generative AI on employment in the United States")
+    assert ("place", "India") in india
+    assert any(label == "date" and "2024" in text for label, text in india)
+    assert any(label == "place" and "United States" in text for label, text in us)
