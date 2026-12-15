@@ -10,7 +10,10 @@
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.core.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,17 @@ class JobQueue:
         self.max_deliveries = max_deliveries
         self.claim_idle_ms = claim_idle_ms
 
+    @classmethod
+    def from_settings(cls, client: Any, settings: "Settings", consumer: str) -> "JobQueue":
+        return cls(
+            client,
+            settings.JOB_STREAM,
+            settings.JOB_CONSUMER_GROUP,
+            consumer,
+            max_deliveries=settings.JOB_MAX_DELIVERIES,
+            claim_idle_ms=settings.JOB_CLAIM_IDLE_SECONDS * 1000,
+        )
+
     async def ensure_group(self) -> None:
         try:
             await self.client.xgroup_create(self.stream, self.group, id="0", mkstream=True)
@@ -62,7 +76,11 @@ class JobQueue:
         return self._job(entry_id, fields, deliveries=1)
 
     async def heartbeat(self, job: Job) -> None:
-        await self.client.xclaim(self.stream, self.group, self.consumer, 0, [job.entry_id])
+        # JUSTID: reset the idle time WITHOUT incrementing the delivery count (a plain XCLAIM would
+        # count every heartbeat as a delivery and dead-letter long jobs after one crash).
+        await self.client.xclaim(
+            self.stream, self.group, self.consumer, 0, [job.entry_id], justid=True
+        )
 
     async def ack(self, job: Job) -> None:
         await self.client.xack(self.stream, self.group, job.entry_id)

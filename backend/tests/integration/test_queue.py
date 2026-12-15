@@ -47,9 +47,12 @@ async def test_heartbeat_prevents_reclaim(valkey: Valkey, unique: str) -> None:
     await worker.enqueue("run-3", "start")
     job = await worker.claim_next(block_ms=100)
     assert job is not None
-    await asyncio.sleep(0.2)
-    await worker.heartbeat(job)
+    for _ in range(3):
+        await asyncio.sleep(0.07)
+        await worker.heartbeat(job)
     assert await reaper.reclaim_stale() == []
+    pending = await valkey.xpending_range(unique, "workers", min="-", max="+", count=1)
+    assert pending[0]["times_delivered"] == 1  # heartbeats must not count as deliveries
 
 
 async def test_job_moves_to_dlq_when_deliveries_reach_max(valkey: Valkey, unique: str) -> None:

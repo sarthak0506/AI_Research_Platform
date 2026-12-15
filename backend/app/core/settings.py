@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     RATE_LIMIT_REQUESTS_PER_MINUTE: int = 60
     RATE_LIMIT_AUTH_PER_MINUTE: int = 10
 
+    WORKER_CONCURRENCY: int = Field(default=1, ge=1)
+    JOB_STREAM: str = "jobs:research"
+    JOB_CONSUMER_GROUP: str = "workers"
+    JOB_HEARTBEAT_SECONDS: int = Field(default=30, gt=0)
+    JOB_CLAIM_IDLE_SECONDS: int = Field(default=120, gt=0)
+    JOB_MAX_DELIVERIES: int = Field(default=3, ge=1)
+
     POSTGRES_HOST: str = "postgres"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "researchos"
