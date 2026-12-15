@@ -2,6 +2,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from envfile import parse_env
 
@@ -32,9 +33,10 @@ def test_images_are_pinned_by_digest(repo_root: Path) -> None:
     assert unpinned == []
 
 
-def test_dockerfile_base_images_are_pinned(repo_root: Path) -> None:
+@pytest.mark.parametrize("dockerfile", ["backend/Dockerfile", "ml-service/Dockerfile"])
+def test_dockerfile_base_images_are_pinned(repo_root: Path, dockerfile: str) -> None:
     stages: set[str] = set()
-    for line in (repo_root / "backend/Dockerfile").read_text().splitlines():
+    for line in (repo_root / dockerfile).read_text().splitlines():
         if not line.startswith("FROM "):
             continue
         parts = line.split()
