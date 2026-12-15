@@ -175,6 +175,7 @@ services:
       RATE_LIMIT_RESEARCH_PER_HOUR: ${RATE_LIMIT_RESEARCH_PER_HOUR}
       STM_RECENT_QUERIES_TTL_DAYS: ${STM_RECENT_QUERIES_TTL_DAYS}   # recent queries (Valkey)
       EMBEDDING_MODEL: ${EMBEDDING_MODEL}   # cache version key (admin invalidate stale_only)
+      EXPORT_DIR: ${EXPORT_DIR}   # generated PDF/DOCX downloads
       ML_SERVICE_URL: ${ML_SERVICE_URL}   # input rails (injection, PII) on POST /research
       GUARDRAILS_PROVIDER: ${GUARDRAILS_PROVIDER:-local}
       INJECTION_BLOCK_THRESHOLD: ${INJECTION_BLOCK_THRESHOLD:-0.90}
@@ -186,6 +187,8 @@ services:
       USER_DAILY_TOKEN_QUOTA: ${USER_DAILY_TOKEN_QUOTA}
     ports:
       - "127.0.0.1:${API_PORT}:8000"
+    volumes:
+      - exports:/data/exports   # generated PDF/DOCX downloads; safe to delete (re-rendered on demand)
     networks: [backend, edge]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -394,3 +397,4 @@ volumes:
   searxng-cache: {}
   gateway-data: {}
   hf-cache: {}
+  exports: {}

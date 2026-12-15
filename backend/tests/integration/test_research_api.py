@@ -1,10 +1,14 @@
 """Research API in-process against real Postgres and Valkey. Jobs go to a private stream that no
 worker reads, so these tests never start a real (LLM-spending) run."""
 
+import hashlib
 import json
+import shutil
+import tempfile
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import httpx
@@ -12,7 +16,21 @@ import pytest
 import pytest_asyncio
 from app.core.security import create_access_token
 from app.core.settings import Settings
-from app.db.models import Evaluation, EvaluationMetric, GuardrailEvent, Report, ResearchRun, User
+from app.db.models import (
+    Claim,
+    Evaluation,
+    EvaluationMetric,
+    Finding,
+    GuardrailEvent,
+    Report,
+    ReportExport,
+    ResearchRun,
+    RunSource,
+    Source,
+    SourceChunk,
+    SubQuestion,
+    User,
+)
 from app.db.session import make_engine, make_session_factory
 from app.guardrails import GuardContext, GuardDecision, Stage
 from app.guardrails.providers import LocalGuardrailProvider
@@ -20,7 +38,7 @@ from app.main import create_app
 from app.tools.ml_client import MlServiceClient, MlServiceError
 from app.workflows.state import stable_id
 from pydantic import SecretStr
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text, update
 from valkey.asyncio import Valkey
 
 from tests.guard_fakes import FakeMl
@@ -36,6 +54,7 @@ async def api(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
         JOB_STREAM=f"test:{unique}:jobs",
         RATE_LIMIT_RESEARCH_PER_HOUR=3,
         LOG_FORMAT="console",
+        EXPORT_DIR=tempfile.mkdtemp(prefix="exports-"),
     )
     engine = make_engine(settings)
     sessions = make_session_factory(engine)
@@ -64,6 +83,7 @@ async def api(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
                 "valkey": valkey,
                 "stream": settings.JOB_STREAM,
                 "token": token,
+                "export_dir": Path(settings.EXPORT_DIR),
             }
     async with sessions() as session:
         await session.execute(
@@ -71,6 +91,7 @@ async def api(valkey: Valkey, unique: str) -> AsyncIterator[dict[str, Any]]:
         )
         await session.execute(delete(User).where(User.id.in_([user.id, other.id])))
         await session.commit()
+    shutil.rmtree(settings.EXPORT_DIR, ignore_errors=True)
     await valkey.delete(
         settings.JOB_STREAM,
         f"rl:research:user:{user.id}",
@@ -520,3 +541,218 @@ async def test_cache_invalidate_is_admin_only(api: dict[str, Any]) -> None:
         async with api["sessions"]() as session:
             await session.execute(delete(User).where(User.id == admin.id))
             await session.commit()
+
+
+REPORT_MD = "\n".join(
+    ["# Exported report", ""]
+    + [f"## Section {n}\n\nClaim {n}. [1]\n" for n in range(1, 13)]
+    + ["## References", "", "1. A source. example.org. <https://example.org/a>", ""]
+)
+
+
+async def _final_report(api: dict[str, Any], topic: str) -> tuple[uuid.UUID, uuid.UUID]:
+    r = await api["client"].post("/api/v1/research", json={"topic": topic}, headers=api["auth"])
+    run_id = uuid.UUID(r.json()["run_id"])
+    report_id = stable_id(run_id, "report", 1)
+    async with api["sessions"]() as session:
+        await session.execute(
+            update(ResearchRun).where(ResearchRun.id == run_id).values(status="completed")
+        )
+        session.add(
+            Report(
+                id=report_id,
+                run_id=run_id,
+                user_id=api["user"].id,
+                title="Exported report",
+                structured={"sections": []},
+                markdown=REPORT_MD,
+            )
+        )
+        await session.commit()
+    return run_id, report_id
+
+
+async def test_pdf_and_docx_downloads_are_cached_by_sha256(api: dict[str, Any]) -> None:
+    _, report_id = await _final_report(api, "Exports topic")
+    url = f"/api/v1/reports/{report_id}/download"
+    pdf = await api["client"].get(url, params={"format": "pdf"}, headers=api["auth"])
+    assert pdf.status_code == 200, pdf.text
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-disposition"] == 'attachment; filename="exported-report.pdf"'
+    assert pdf.content.startswith(b"%PDF")
+    async with api["sessions"]() as session:
+        row = await session.scalar(
+            select(ReportExport).where(
+                ReportExport.report_id == report_id, ReportExport.format == "pdf"
+            )
+        )
+    assert row is not None
+    assert row.sha256 == hashlib.sha256(pdf.content).hexdigest()
+    assert row.size_bytes == len(pdf.content)
+    assert Path(row.path).read_bytes() == pdf.content
+    again = await api["client"].get(url, params={"format": "pdf"}, headers=api["auth"])
+    assert again.content == pdf.content  # served from the file, not re-rendered
+    Path(row.path).write_bytes(b"tampered")
+    fresh = await api["client"].get(url, params={"format": "pdf"}, headers=api["auth"])
+    assert fresh.content.startswith(b"%PDF")  # checksum mismatch: rendered again
+    docx = await api["client"].get(url, params={"format": "docx"}, headers=api["auth"])
+    assert docx.status_code == 200
+    assert docx.content.startswith(b"PK")  # a zip container
+    md = await api["client"].get(url, params={"format": "md"}, headers=api["auth"])
+    assert md.text == REPORT_MD
+    bad = await api["client"].get(url, params={"format": "html"}, headers=api["auth"])
+    assert bad.status_code == 422
+
+
+async def test_other_users_export_404(api: dict[str, Any]) -> None:
+    _, report_id = await _final_report(api, "Private exports topic")
+    for fmt in ("pdf", "docx", "md"):
+        r = await api["client"].get(
+            f"/api/v1/reports/{report_id}/download", params={"format": fmt}, headers=api["other"]
+        )
+        assert r.status_code == 404, fmt
+    assert not (api["export_dir"] / str(report_id)).exists()
+
+
+async def test_report_claims_carry_quotes_and_sources(api: dict[str, Any]) -> None:
+    run_id, report_id = await _final_report(api, "Claims topic")
+    source_id, chunk_id, sq_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    finding_id, claim_id = uuid.uuid4(), uuid.uuid4()
+    async with api["sessions"]() as session:
+        session.add(
+            Source(
+                id=source_id,
+                canonical_url=f"https://example.org/{source_id}",
+                url=f"https://example.org/{source_id}",
+                domain="example.org",
+                title="Jobs report",
+                publisher="Example",
+                published_at="2025-06-17",
+            )
+        )
+        session.add(SubQuestion(id=sq_id, run_id=run_id, ordinal=1, sq_key="SQ1", question="q"))
+        await session.flush()
+        session.add(
+            SourceChunk(
+                id=chunk_id,
+                source_id=source_id,
+                ordinal=0,
+                text="AI jobs grew 12%.",
+                token_count=5,
+                char_start=0,
+                char_end=17,
+            )
+        )
+        session.add(RunSource(run_id=run_id, source_id=source_id, citation_number=1, selected=True))
+        await session.flush()
+        session.add(
+            Finding(
+                id=finding_id,
+                run_id=run_id,
+                sub_question_id=sq_id,
+                source_id=source_id,
+                chunk_id=chunk_id,
+                statement="AI jobs grew 12%.",
+                kind="fact",
+                quote="AI jobs grew 12%.",
+                quote_match_score=1.0,
+            )
+        )
+        session.add(
+            Claim(
+                id=claim_id,
+                report_id=report_id,
+                section_key="key_findings",
+                ordinal=1,
+                text="AI jobs grew 12%.",
+                kind="fact",
+                finding_ids=[finding_id],
+                verdict="supported",
+                confidence=0.9,
+                confidence_label="High",
+            )
+        )
+        await session.commit()
+    try:
+        r = await api["client"].get(f"/api/v1/reports/{report_id}/claims", headers=api["auth"])
+        assert r.status_code == 200, r.text
+        [claim] = r.json()
+        assert (claim["verdict"], claim["confidence_label"]) == ("supported", "High")
+        [evidence] = claim["evidence"]
+        assert evidence["quote"] == "AI jobs grew 12%."
+        assert evidence["source"]["number"] == 1
+        assert evidence["source"]["title"] == "Jobs report"
+        other = await api["client"].get(f"/api/v1/reports/{report_id}/claims", headers=api["other"])
+        assert other.status_code == 404
+    finally:
+        async with api["sessions"]() as session:
+            await session.execute(delete(ResearchRun).where(ResearchRun.id == run_id))
+            await session.execute(delete(Source).where(Source.id == source_id))
+            await session.commit()
+
+
+async def test_delete_report_hides_it_and_removes_files(api: dict[str, Any]) -> None:
+    _, report_id = await _final_report(api, "Deleted report topic")
+    url = f"/api/v1/reports/{report_id}"
+    await api["client"].get(f"{url}/download", params={"format": "pdf"}, headers=api["auth"])
+    assert (api["export_dir"] / str(report_id)).exists()
+    assert (await api["client"].delete(url, headers=api["other"])).status_code == 404
+    assert (await api["client"].delete(url, headers=api["auth"])).status_code == 204
+    assert not (api["export_dir"] / str(report_id)).exists()
+    for path in ("", "/download?format=md", "/claims"):
+        assert (await api["client"].get(f"{url}{path}", headers=api["auth"])).status_code == 404
+
+
+async def test_delete_run_removes_it_with_checkpoints(api: dict[str, Any]) -> None:
+    r = await api["client"].post(
+        "/api/v1/research", json={"topic": "Run to delete"}, headers=api["auth"]
+    )
+    run_id = r.json()["run_id"]
+    busy = await api["client"].delete(f"/api/v1/research/{run_id}", headers=api["auth"])
+    assert busy.status_code == 409  # queued: cancel first
+    _, report_id = await _final_report(api, "Finished run to delete")
+    async with api["sessions"]() as session:
+        run_id = str(await session.scalar(select(Report.run_id).where(Report.id == report_id)))
+        await session.execute(
+            text(
+                "INSERT INTO langgraph.checkpoints (thread_id, checkpoint_ns, checkpoint_id, "
+                "checkpoint, metadata) VALUES (:t, '', 'c1', '{}', '{}')"
+            ),
+            {"t": run_id},
+        )
+        await session.commit()
+    await api["client"].get(
+        f"/api/v1/reports/{report_id}/download", params={"format": "pdf"}, headers=api["auth"]
+    )
+    other = await api["client"].delete(f"/api/v1/research/{run_id}", headers=api["other"])
+    assert other.status_code == 404
+    gone = await api["client"].delete(f"/api/v1/research/{run_id}", headers=api["auth"])
+    assert gone.status_code == 204, gone.text
+    assert (
+        await api["client"].get(f"/api/v1/research/{run_id}", headers=api["auth"])
+    ).status_code == 404
+    async with api["sessions"]() as session:
+        assert await session.get(Report, report_id) is None
+        left = await session.scalar(
+            text("SELECT count(*) FROM langgraph.checkpoints WHERE thread_id = :t"), {"t": run_id}
+        )
+    assert left == 0
+    assert not (api["export_dir"] / str(report_id)).exists()
+
+
+async def test_users_me_export_contains_only_my_rows(api: dict[str, Any]) -> None:
+    mine = await api["client"].post(
+        "/api/v1/research", json={"topic": "My exported topic"}, headers=api["auth"]
+    )
+    theirs = await api["client"].post(
+        "/api/v1/research", json={"topic": "Their secret topic"}, headers=api["other"]
+    )
+    r = await api["client"].get("/api/v1/users/me/export", headers=api["auth"])
+    assert r.status_code == 200
+    assert r.headers["content-disposition"].startswith("attachment")
+    data = r.json()
+    assert data["profile"]["id"] == str(api["user"].id)
+    assert [run["id"] for run in data["research_runs"]] == [mine.json()["run_id"]]
+    assert theirs.json()["run_id"] not in r.text
+    assert "Their secret topic" not in r.text
+    assert [q["topic"] for q in data["recent_queries"]] == ["My exported topic"]

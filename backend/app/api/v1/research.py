@@ -6,16 +6,17 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Header, Query, Request
+from fastapi import APIRouter, Body, Header, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select, text, update
 
 from app.api.deps import CurrentUser, GuardrailsDep, SessionDep, SettingsDep, ValkeyDep
 from app.core.errors import ApiError
 from app.db.models import AgentExecution, Report, ResearchRun, RunSource, Source, User
 from app.observability.events import RunEventStream, format_sse
 from app.schemas.plan import PlanEdits
+from app.services.exports import ExportService
 from app.services.research import ResearchService
 from app.workflows.runner import TERMINAL
 
@@ -195,6 +196,48 @@ async def get_run(run_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> 
         select(Report.id).where(Report.run_id == run.id).order_by(Report.version.desc())
     )
     return _run_out(run, report_id)
+
+
+ACTIVE = frozenset({"queued", "running", "cancelling"})
+DELETE_CHECKPOINTS = [  # LangGraph's tables; thread_id is the run id
+    text("DELETE FROM langgraph.checkpoint_writes WHERE thread_id = :t"),
+    text("DELETE FROM langgraph.checkpoint_blobs WHERE thread_id = :t"),
+    text("DELETE FROM langgraph.checkpoints WHERE thread_id = :t"),
+]
+
+
+@router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(
+    run_id: uuid.UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    valkey: ValkeyDep,
+    settings: SettingsDep,
+) -> None:
+    """Delete a run and everything it produced: report, claims, sources it linked, evaluation,
+    cache entries, checkpoints, events and generated files. LLM usage records are kept (quotas
+    and cost need them; they hold no topic text). A run still working must be cancelled first."""
+    run = await owned_run(session, user, run_id)
+    if run.status in ACTIVE:
+        raise ApiError(409, "Run is still working", detail="Cancel the run, then delete it.")
+    report_ids = list(await session.scalars(select(Report.id).where(Report.run_id == run.id)))
+    if report_ids:  # runs served from this run's report keep their own row, without the link
+        await session.execute(
+            update(ResearchRun)
+            .where(ResearchRun.served_from_report_id.in_(report_ids))
+            .values(served_from_report_id=None)
+        )
+    await session.execute(
+        update(ResearchRun).where(ResearchRun.parent_run_id == run.id).values(parent_run_id=None)
+    )
+    for statement in DELETE_CHECKPOINTS:
+        await session.execute(statement, {"t": str(run.id)})
+    await session.execute(delete(ResearchRun).where(ResearchRun.id == run.id))
+    await session.commit()
+    await valkey.delete(f"run:{run.id}:events")
+    exports = ExportService(session, settings.EXPORT_DIR)
+    for report_id in report_ids:
+        exports.remove_files(report_id)
 
 
 @router.post("/{run_id}/cancel", response_model=RunOut)
