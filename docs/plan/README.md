@@ -1,6 +1,6 @@
 # ResearchOS — Architecture & Implementation Plan
 
-**Status:** approved 2026-12-15. Gateway decision **Q1 = Bifrost**. Other §28 decisions use the recommended defaults until you change them. Implementation starts at Phase 0.
+**Status:** approved 2026-12-15 (Q1 = Bifrost). Phase 0 implemented and tested; live Groq call pending the key. See [../progress/phase-0.md](../progress/phase-0.md).
 **Date:** 2026-12-15 · **Verified against:** official docs, PyPI/npm/GitHub/Docker Hub as of this date.
 
 ## Executive summary

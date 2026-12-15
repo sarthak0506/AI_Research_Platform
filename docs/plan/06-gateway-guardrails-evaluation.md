@@ -86,12 +86,13 @@ flowchart TD
 
 ### 15.3a Bifrost specifics (checked 2026-12-15 against docs.getbifrost.ai and image `maximhq/bifrost:v2.9.1`)
 
-- **File-only config:** `config_store.enabled: false`, so `infrastructure/gateway/bifrost/config.json` (read-only mount) is
-  the runtime source of truth. Changes are made in Git and need a container restart. No config database exists.
+- **Config store (corrected in Phase 0):** Bifrost v2.9.1 will not start virtual keys without its config store, so the
+  gateway runs a SQLite config store (`gateway-data` volume) with `"source_of_truth": "config.json"`. The Git file
+  `infrastructure/gateway/bifrost/config.json` (read-only mount) wins at every startup. See ADR-001.
 - **Inference auth:** `client.enforce_auth_on_inference: true` with one virtual key in `governance.virtual_keys`
   (`value: "env.GATEWAY_API_KEY"`). Virtual keys need the `sk-bf-` prefix to be accepted as `Authorization: Bearer`.
-- **Dashboard:** its password option (`governance.auth_config`) needs the config database, which file-only mode does not
-  have. The dashboard is therefore published on `127.0.0.1` only, and in file-only mode it cannot change config.
+- **Dashboard:** password-protected via `governance.auth_config` (`GATEWAY_ADMIN_USERNAME` / `GATEWAY_ADMIN_PASSWORD`),
+  `disable_auth_on_inference: true` (inference uses the virtual key), and published on `127.0.0.1` only.
 - **Privacy:** `client.disable_content_logging: true` (the gateway's SQLite log keeps metadata only, no prompt text).
 - **Retries:** per provider `network_config.max_retries` / `retry_backoff_initial` / `retry_backoff_max` (ms).
 - **Headers:** provider response headers are forwarded except `x-bifrost-*`. Phase 0 confirms with a real call whether

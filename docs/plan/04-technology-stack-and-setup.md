@@ -192,6 +192,9 @@ libraries, Langfuse, ClickHouse, MinIO, Prometheus, Grafana, PyRIT.
 
 ### 11.1 Estimated footprint (planning figures; measured and updated in Phase 0 and Phase 5)
 
+> **Measured, Phase 0 (2026-12-15), idle:** postgres 19 MiB, valkey 4 MiB, searxng 88 MiB, gateway 342 MiB RAM
+> (≈ 0.45 GiB total). Images: pgvector 686 MB, Bifrost 503 MB, SearXNG 408 MB, Valkey 75 MB (≈ 1.7 GB).
+
 | Service | RAM (idle → busy) | Image / data on disk |
 |---|---|---|
 | postgres | 150 → 400 MB | 0.5 GB + data |
