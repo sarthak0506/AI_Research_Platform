@@ -135,33 +135,37 @@ flowchart LR
 # backend/app/workflows/state.py (planned)
 class ResearchState(TypedDict, total=False):
     # identity and immutable config
-    run_id: str; user_id: str; trace_id: str
-    topic: str                                   # already PII-masked by input rails
+    run_id: str
+    user_id: str
+    trace_id: str
+    topic: str  # already PII-masked by input rails
     mode: Literal["quick", "standard", "deep"]
-    config: RunConfig                            # limits, model aliases, prompt/pipeline versions
+    config: RunConfig  # limits, model aliases, prompt/pipeline versions
     # cache and memory
     cache: CacheDecision | None
     memory_context: MemoryContext | None
     # search agent
     plan: ResearchPlan | None
-    sources: Annotated[list[SourceRef], merge_sources]      # dedupe by canonical URL across branches
+    sources: Annotated[list[SourceRef], merge_sources]  # dedupe by canonical URL across branches
     evidence: EvidencePack | None
     # summarization agent
-    findings: Annotated[list[Finding], merge_findings]      # dedupe by finding_id
+    findings: Annotated[list[Finding], merge_findings]  # dedupe by finding_id
     digest: FindingsDigest | None
     # writing agent
     draft: ReportDraft | None
     draft_version: int
     # verification agent
     verification: VerificationResult | None
-    loops: LoopCounters                                      # search_loops, write_loops
+    loops: LoopCounters  # search_loops, write_loops
     # evaluation, guard, finalisation
     evaluation: EvaluationResult | None
     output_decision: GuardDecision | None
     report_id: str | None
     # cross-cutting
-    budget: Annotated[BudgetLedger, add_usage]               # tokens/calls per alias, wall-clock
-    warnings: Annotated[list[RunWarning], operator.add]      # fallback used, truncated, quarantined chunks
+    budget: Annotated[BudgetLedger, add_usage]  # tokens/calls per alias, wall-clock
+    warnings: Annotated[
+        list[RunWarning], operator.add
+    ]  # fallback used, truncated, quarantined chunks
     status: RunStatus
 ```
 
@@ -206,9 +210,11 @@ size: < 200 kB per step.
 def route_after_verify(state: ResearchState) -> str:
     v, loops, lim = state["verification"], state["loops"], state["config"].limits
     if budget_exhausted(state):
-        return "evaluate"                      # finalise with disclosure
+        return "evaluate"  # finalise with disclosure
     gaps = [i for i in v.issues if i.type == "research_gap"]
-    writing = [i for i in v.issues if i.type in ("writing_issue", "citation_invalid", "contradiction")]
+    writing = [
+        i for i in v.issues if i.type in ("writing_issue", "citation_invalid", "contradiction")
+    ]
     if gaps and loops.search < lim.max_search_loops:
         return "targeted_search"
     if writing and loops.write < lim.max_write_loops:

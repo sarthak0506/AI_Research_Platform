@@ -200,8 +200,9 @@ flowchart LR
 
 ```python
 class GuardrailProvider(Protocol):
-    async def check(self, stage: Literal["input", "retrieved", "output"], texts: list[str],
-                    ctx: GuardContext) -> GuardDecision: ...
+    async def check(
+        self, stage: Literal["input", "retrieved", "output"], texts: list[str], ctx: GuardContext
+    ) -> GuardDecision: ...
 ```
 `GUARDRAILS_PROVIDER=local` (ml-service + NeMo) now; `bedrock` later calls `ApplyGuardrail` (`source=INPUT|OUTPUT`,
 works on arbitrary text without invoking a model); `composite` runs both and takes the strictest decision.

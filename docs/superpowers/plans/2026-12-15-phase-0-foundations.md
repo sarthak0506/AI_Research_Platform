@@ -97,16 +97,30 @@ docs move into it.
 - [ ] **Step 5: Write the failing tests** in `backend/tests/unit/test_config_files.py` (each writes a YAML file to `tmp_path`):
 
 ```python
-def test_whole_reference_to_integer_becomes_int(tmp_path): ...       # {"rpm": "${Q}"}, Q="10"      -> {"rpm": 10}
-def test_whole_reference_to_decimal_becomes_float(tmp_path): ...     # "${P}", P="0.5"              -> 0.5
-def test_whole_reference_to_model_id_stays_string(tmp_path): ...     # "${M}", M="groq/openai/gpt-oss-120b" -> same str
-def test_boolean_like_values_stay_strings(tmp_path): ...             # "${B}", B="on" -> "on"; B="true" -> "true"
-def test_embedded_reference_is_text_substitution(tmp_path): ...      # "a-${A}-b", A="10" -> "a-10-b" (str)
-def test_nested_lists_and_mappings_are_interpolated(tmp_path): ...   # {"x": [{"y": "${A}"}]}, A="1" -> {"x": [{"y": 1}]}
-def test_empty_value_stays_empty_string(tmp_path): ...               # "${E}", E="" -> ""
-def test_missing_variables_are_all_reported(tmp_path): ...           # refs A, B unset -> ConfigError; str(exc) contains "A", "B" and the file name
-def test_non_mapping_document_is_rejected(tmp_path): ...             # "- 1\n- 2" -> ConfigError
-def test_env_references_lists_each_name_once(tmp_path): ...          # "${A} ${B} ${A}" -> {"A", "B"}
+def test_whole_reference_to_integer_becomes_int(
+    tmp_path,
+): ...  # {"rpm": "${Q}"}, Q="10"      -> {"rpm": 10}
+def test_whole_reference_to_decimal_becomes_float(
+    tmp_path,
+): ...  # "${P}", P="0.5"              -> 0.5
+def test_whole_reference_to_model_id_stays_string(
+    tmp_path,
+): ...  # "${M}", M="groq/openai/gpt-oss-120b" -> same str
+def test_boolean_like_values_stay_strings(
+    tmp_path,
+): ...  # "${B}", B="on" -> "on"; B="true" -> "true"
+def test_embedded_reference_is_text_substitution(
+    tmp_path,
+): ...  # "a-${A}-b", A="10" -> "a-10-b" (str)
+def test_nested_lists_and_mappings_are_interpolated(
+    tmp_path,
+): ...  # {"x": [{"y": "${A}"}]}, A="1" -> {"x": [{"y": 1}]}
+def test_empty_value_stays_empty_string(tmp_path): ...  # "${E}", E="" -> ""
+def test_missing_variables_are_all_reported(
+    tmp_path,
+): ...  # refs A, B unset -> ConfigError; str(exc) contains "A", "B" and the file name
+def test_non_mapping_document_is_rejected(tmp_path): ...  # "- 1\n- 2" -> ConfigError
+def test_env_references_lists_each_name_once(tmp_path): ...  # "${A} ${B} ${A}" -> {"A", "B"}
 ```
 
 - [ ] **Step 6: Run them and watch them fail.** `cd backend && uv run pytest tests/unit -v`. Expected: collection error (`ModuleNotFoundError: app.core.config_files`).
@@ -144,26 +158,43 @@ def test_env_references_lists_each_name_once(tmp_path): ...          # "${A} ${B
 - [ ] **Step 2: Write the failing tests** in `backend/tests/tooling/test_envfile.py`:
 
 ```python
-def test_parse_env_strips_inline_comments(): ...        # "A=1   # c\nB=x#y\n# z\n\nC=\n" -> {"A": "1", "B": "x#y", "C": ""}
-def test_parse_env_handles_crlf_and_quotes(): ...       # 'A="q v"\r\nB=\'s\'\r\n' -> {"A": "q v", "B": "s"}
-def test_generate_replaces_only_placeholders(): ...     # token=lambda: "T"; "A=__GENERATE__  # c\nB=keep\n" -> "A=T  # c\nB=keep\n", ["A"]
-def test_generate_prefix_placeholder(): ...             # "K=__GENERATE:sk-bf-__\n" -> value "sk-bf-T"
-def test_generate_preserves_existing_values(): ...      # running twice changes nothing; a filled GROQ_API_KEY=gsk_x survives
-def test_generated_values_are_unique(): ...             # default_token over 3 placeholders -> 3 distinct 64-hex values
-def test_cli_generate_creates_env_with_mode_600(tmp_path): ...   # subprocess; (env.stat().st_mode & 0o777) == 0o600
-def test_cli_generate_appends_keys_missing_from_env(tmp_path): ...  # example gains NEW=__GENERATE__ -> appended to .env and filled
-def test_cli_generate_never_prints_values(tmp_path): ...  # stdout lists names; no generated value appears in stdout/stderr
-def test_cli_check_fails_on_ungenerated_or_missing(tmp_path): ...  # leftover __GENERATE__ -> exit 1; key missing vs example -> exit 1, names shown
-def test_cli_check_warns_on_from_placeholders(tmp_path): ...       # GROQ_API_KEY=__FROM_X__ -> exit 0, name printed on stderr
+def test_parse_env_strips_inline_comments(): ...  # "A=1   # c\nB=x#y\n# z\n\nC=\n" -> {"A": "1", "B": "x#y", "C": ""}
+def test_parse_env_handles_crlf_and_quotes(): ...  # 'A="q v"\r\nB=\'s\'\r\n' -> {"A": "q v", "B": "s"}
+def test_generate_replaces_only_placeholders(): ...  # token=lambda: "T"; "A=__GENERATE__  # c\nB=keep\n" -> "A=T  # c\nB=keep\n", ["A"]
+def test_generate_prefix_placeholder(): ...  # "K=__GENERATE:sk-bf-__\n" -> value "sk-bf-T"
+def test_generate_preserves_existing_values(): ...  # running twice changes nothing; a filled GROQ_API_KEY=gsk_x survives
+def test_generated_values_are_unique(): ...  # default_token over 3 placeholders -> 3 distinct 64-hex values
+def test_cli_generate_creates_env_with_mode_600(
+    tmp_path,
+): ...  # subprocess; (env.stat().st_mode & 0o777) == 0o600
+def test_cli_generate_appends_keys_missing_from_env(
+    tmp_path,
+): ...  # example gains NEW=__GENERATE__ -> appended to .env and filled
+def test_cli_generate_never_prints_values(
+    tmp_path,
+): ...  # stdout lists names; no generated value appears in stdout/stderr
+def test_cli_check_fails_on_ungenerated_or_missing(
+    tmp_path,
+): ...  # leftover __GENERATE__ -> exit 1; key missing vs example -> exit 1, names shown
+def test_cli_check_warns_on_from_placeholders(
+    tmp_path,
+): ...  # GROQ_API_KEY=__FROM_X__ -> exit 0, name printed on stderr
 ```
 
   And in `backend/tests/repo/test_env_example.py`:
 
 ```python
-def test_env_example_parses_and_has_core_keys(repo_root): ...   # COMPOSE_PROJECT_NAME == "researchos"; GATEWAY_BASE_URL == "http://gateway:8080/v1"
-def test_env_example_secret_values_are_placeholders(repo_root): ...
+def test_env_example_parses_and_has_core_keys(
+    repo_root,
+): ...  # COMPOSE_PROJECT_NAME == "researchos"; GATEWAY_BASE_URL == "http://gateway:8080/v1"
+def test_env_example_secret_values_are_placeholders(repo_root):
+    ...
     # every key ending in _KEY, _SECRET, _PASSWORD, _TOKEN or _SALT has value "" or a __GENERATE…__/__FROM_…__ placeholder
-def test_model_ids_only_in_llm_model_vars(repo_root): ...       # values containing "gpt-oss"/"qwen"/"llama" appear only under LLM_MODEL_* or SEC_*_MODEL keys
+
+
+def test_model_ids_only_in_llm_model_vars(
+    repo_root,
+): ...  # values containing "gpt-oss"/"qwen"/"llama" appear only under LLM_MODEL_* or SEC_*_MODEL keys
 ```
 
 - [ ] **Step 3: Run them and watch them fail.** `cd backend && uv run pytest tests/tooling tests/repo -v`. Expected: `ModuleNotFoundError: envfile` (tooling); the repo tests pass already or fail only on missing amendments.
@@ -196,15 +227,28 @@ Phase 0 creates only the config files whose values the spec already fixes. `cred
 - [ ] **Step 1: Write the failing tests:**
 
 ```python
-def test_llm_yaml_resolves_with_env_example(repo_root): ...
+def test_llm_yaml_resolves_with_env_example(repo_root):
+    ...
     # models.large.id == example["LLM_MODEL_LARGE"]; models.large.quota.rpm == 10 (int); models.fallback.local is True
-def test_aliases_use_defined_profiles(repo_root): ...      # alias set == the 8 names; every primary/fallback ∈ models
-def test_alias_params_match_spec(repo_root): ...           # writer: reasoning_effort "medium", max_tokens 2500, temperature 0.4, timeout_s 90;
-                                                           # extractor: max_tokens 1200, temperature 0; moderator: max_tokens 300
-def test_config_files_contain_no_model_ids(repo_root): ... # raw text of config/*.yaml has no match for r"gpt-oss|qwen|llama|groq/|ollama/"
-def test_config_references_exist_in_env_example(repo_root): ...  # env_references(f) ⊆ parse_env(.env.example) keys, for each config/*.yaml
+
+
+def test_aliases_use_defined_profiles(
+    repo_root,
+): ...  # alias set == the 8 names; every primary/fallback ∈ models
+def test_alias_params_match_spec(repo_root):
+    ...  # writer: reasoning_effort "medium", max_tokens 2500, temperature 0.4, timeout_s 90;
+    # extractor: max_tokens 1200, temperature 0; moderator: max_tokens 300
+
+
+def test_config_files_contain_no_model_ids(
+    repo_root,
+): ...  # raw text of config/*.yaml has no match for r"gpt-oss|qwen|llama|groq/|ollama/"
+def test_config_references_exist_in_env_example(
+    repo_root,
+): ...  # env_references(f) ⊆ parse_env(.env.example) keys, for each config/*.yaml
 @pytest.mark.parametrize("mode,expected", [...])
-def test_research_modes_match_spec(repo_root, mode, expected): ...
+def test_research_modes_match_spec(repo_root, mode, expected):
+    ...
     # quick:    3, (6,0), 12, (0,1), "disabled",           1, (40000,60000),   (10,15), 300
     # standard: 5, (12,2), 30, (1,2), "optional",          2, (110000,150000), (20,30), 900
     # deep:     8, (24,4), 60, (2,2), "enabled_by_default", 3, (250000,320000), (40,60), 2400
@@ -237,14 +281,18 @@ def test_research_modes_match_spec(repo_root, mode, expected): ...
 - [ ] **Step 1: Write the failing static tests** (parse `docker-compose.yml` with PyYAML; no Docker needed):
 
 ```python
-def test_no_service_loads_the_env_file(repo_root): ...           # no service has "env_file"
-def test_images_are_pinned_by_digest(repo_root): ...             # every service image contains "@sha256:"
-def test_datastores_are_not_published(repo_root): ...            # postgres, valkey have no "ports"
-def test_published_ports_bind_to_localhost(repo_root): ...       # every "ports" entry starts with "127.0.0.1:"
-def test_backend_network_is_internal(repo_root): ...             # networks.backend.internal is True
-def test_long_running_services_have_healthchecks(repo_root): ... # every service has "healthcheck"
-def test_compose_variables_exist_in_env_example(repo_root): ...  # names in ${NAME…} ⊆ .env.example keys
-def test_services_are_in_core_profile(repo_root): ...            # "core" in profiles for every service
+def test_no_service_loads_the_env_file(repo_root): ...  # no service has "env_file"
+def test_images_are_pinned_by_digest(repo_root): ...  # every service image contains "@sha256:"
+def test_datastores_are_not_published(repo_root): ...  # postgres, valkey have no "ports"
+def test_published_ports_bind_to_localhost(
+    repo_root,
+): ...  # every "ports" entry starts with "127.0.0.1:"
+def test_backend_network_is_internal(repo_root): ...  # networks.backend.internal is True
+def test_long_running_services_have_healthchecks(repo_root): ...  # every service has "healthcheck"
+def test_compose_variables_exist_in_env_example(
+    repo_root,
+): ...  # names in ${NAME…} ⊆ .env.example keys
+def test_services_are_in_core_profile(repo_root): ...  # "core" in profiles for every service
 ```
 
 - [ ] **Step 2: Run and watch them fail** (`FileNotFoundError: docker-compose.yml`).
@@ -278,17 +326,34 @@ def test_services_are_in_core_profile(repo_root): ...            # "core" in pro
 - [ ] **Step 8: Write the smoke tests** in `backend/tests/smoke/test_datastores.py` (module-level `pytestmark = pytest.mark.smoke`):
 
 ```python
-def test_postgres_extensions_installed(): ...      # psql -tAc "select extname from pg_extension" ⊇ {"vector","citext","pg_trgm"}
-def test_app_roles_exist(): ...                    # {"app_migrator","app_rw","readonly"} ⊆ pg_roles;
-                                                   # failure message: "roles missing: volume predates init script; run `make reset`"
-def test_langgraph_schema_owned_by_migrator(): ... # select nspowner::regrole from pg_namespace where nspname='langgraph' -> "app_migrator"
-@pytest.mark.parametrize("role,var", [("app_migrator","POSTGRES_MIGRATOR_PASSWORD"),("app_rw","POSTGRES_APP_PASSWORD"),("readonly","POSTGRES_READONLY_PASSWORD")])
-def test_roles_log_in_over_the_network(dotenv, role, var): ...
+def test_postgres_extensions_installed(): ...  # psql -tAc "select extname from pg_extension" ⊇ {"vector","citext","pg_trgm"}
+def test_app_roles_exist():
+    ...  # {"app_migrator","app_rw","readonly"} ⊆ pg_roles;
+    # failure message: "roles missing: volume predates init script; run `make reset`"
+
+
+def test_langgraph_schema_owned_by_migrator(): ...  # select nspowner::regrole from pg_namespace where nspname='langgraph' -> "app_migrator"
+@pytest.mark.parametrize(
+    "role,var",
+    [
+        ("app_migrator", "POSTGRES_MIGRATOR_PASSWORD"),
+        ("app_rw", "POSTGRES_APP_PASSWORD"),
+        ("readonly", "POSTGRES_READONLY_PASSWORD"),
+    ],
+)
+def test_roles_log_in_over_the_network(dotenv, role, var):
+    ...
     # compose("run","--rm","--no-deps","-T","--entrypoint","psql","postgres", f"postgresql://{role}:{pw}@postgres:5432/researchos","-tAc","select current_user") -> stdout == role
-def test_app_rw_cannot_create_tables(dotenv): ...  # same URL style as app_rw: "create table t(x int)" -> returncode != 0, "permission denied" in stderr
-def test_valkey_requires_auth(): ...               # compose_exec("valkey","valkey-cli","ping") -> "NOAUTH" in stdout+stderr
-def test_valkey_eviction_and_persistence(dotenv): ...  # CONFIG GET maxmemory-policy -> "volatile-lru"; CONFIG GET appendonly -> "yes"
-def test_backend_network_is_internal_at_runtime(): ... # docker network inspect f"{project_name()}_backend" -f '{{.Internal}}' -> "true"
+
+
+def test_app_rw_cannot_create_tables(
+    dotenv,
+): ...  # same URL style as app_rw: "create table t(x int)" -> returncode != 0, "permission denied" in stderr
+def test_valkey_requires_auth(): ...  # compose_exec("valkey","valkey-cli","ping") -> "NOAUTH" in stdout+stderr
+def test_valkey_eviction_and_persistence(
+    dotenv,
+): ...  # CONFIG GET maxmemory-policy -> "volatile-lru"; CONFIG GET appendonly -> "yes"
+def test_backend_network_is_internal_at_runtime(): ...  # docker network inspect f"{project_name()}_backend" -f '{{.Internal}}' -> "true"
 ```
 
 - [ ] **Step 9: Bring the stack up and run the smoke tests.** `make up` → both services `Healthy`. `make smoke` → all pass. Then check that the default suite skips them: `make test` passes without Docker calls.
@@ -311,11 +376,14 @@ def test_backend_network_is_internal_at_runtime(): ... # docker network inspect 
 
 ```python
 pytestmark = pytest.mark.smoke
-def test_searxng_healthz(): ...                    # compose_exec("searxng","wget","-q","-O","-","http://127.0.0.1:8080/healthz") -> returncode 0
-def test_searxng_not_published(): ...              # compose("port","searxng","8080") -> returncode != 0 or empty stdout
+
+
+def test_searxng_healthz(): ...  # compose_exec("searxng","wget","-q","-O","-","http://127.0.0.1:8080/healthz") -> returncode 0
+def test_searxng_not_published(): ...  # compose("port","searxng","8080") -> returncode != 0 or empty stdout
 @pytest.mark.internet
-def test_searxng_returns_json(): ...               # wget ".../search?q=generative+ai+employment+india&format=json"
-                                                   # -> json.loads(stdout); isinstance(data["results"], list); data["query"] matches
+def test_searxng_returns_json():
+    ...  # wget ".../search?q=generative+ai+employment+india&format=json"
+    # -> json.loads(stdout); isinstance(data["results"], list); data["query"] matches
 ```
 
 - [ ] **Step 2: Run and watch them fail.** `make smoke` → `searxng is not running`.
@@ -357,14 +425,29 @@ Ollama is **not** configured here: Phase 2 owns the fallback chain (§15.3a has 
 - [ ] **Step 1: Write the failing static tests:**
 
 ```python
-def test_gateway_config_has_no_literal_secrets(repo_root): ...  # every provider key "value" and virtual key "value" starts with "env."
-def test_gateway_env_refs_exist_in_env_example(repo_root): ...  # all "env.NAME" strings ⊆ .env.example keys
-def test_gateway_is_file_only_and_enforces_auth(repo_root): ... # config_store.enabled is False; client.enforce_auth_on_inference is True;
-                                                                # client.disable_content_logging is True
-def test_gateway_config_has_no_model_ids(repo_root): ...        # every "models"/"allowed_models" list == ["*"]
-def test_gateway_retries_match_spec(repo_root): ...             # providers.groq.network_config: max_retries 2, retry_backoff_initial 1000, retry_backoff_max 8000
-def test_allowed_origins_match_admin_port(repo_root): ...       # client.allowed_origins == [f"http://127.0.0.1:{p}", f"http://localhost:{p}"], p = GATEWAY_ADMIN_PORT
-def test_only_gateway_receives_provider_keys(repo_root): ...    # in docker-compose.yml, GROQ_API_KEY appears only in services.gateway.environment
+def test_gateway_config_has_no_literal_secrets(
+    repo_root,
+): ...  # every provider key "value" and virtual key "value" starts with "env."
+def test_gateway_env_refs_exist_in_env_example(
+    repo_root,
+): ...  # all "env.NAME" strings ⊆ .env.example keys
+def test_gateway_is_file_only_and_enforces_auth(repo_root):
+    ...  # config_store.enabled is False; client.enforce_auth_on_inference is True;
+    # client.disable_content_logging is True
+
+
+def test_gateway_config_has_no_model_ids(
+    repo_root,
+): ...  # every "models"/"allowed_models" list == ["*"]
+def test_gateway_retries_match_spec(
+    repo_root,
+): ...  # providers.groq.network_config: max_retries 2, retry_backoff_initial 1000, retry_backoff_max 8000
+def test_allowed_origins_match_admin_port(
+    repo_root,
+): ...  # client.allowed_origins == [f"http://127.0.0.1:{p}", f"http://localhost:{p}"], p = GATEWAY_ADMIN_PORT
+def test_only_gateway_receives_provider_keys(
+    repo_root,
+): ...  # in docker-compose.yml, GROQ_API_KEY appears only in services.gateway.environment
 ```
 
 - [ ] **Step 2: Run and watch them fail** (`FileNotFoundError: …config.json`).
@@ -406,13 +489,18 @@ def test_only_gateway_receives_provider_keys(repo_root): ...    # in docker-comp
 
 ```python
 @pytest.mark.smoke
-def test_gateway_health(dotenv): ...                       # GET /health -> 200
+def test_gateway_health(dotenv): ...  # GET /health -> 200
 @pytest.mark.smoke
-def test_gateway_rejects_missing_virtual_key(dotenv): ...  # POST /v1/chat/completions without auth -> HTTPError code in (401, 403)
+def test_gateway_rejects_missing_virtual_key(
+    dotenv,
+): ...  # POST /v1/chat/completions without auth -> HTTPError code in (401, 403)
 @pytest.mark.smoke
-def test_gateway_rejects_wrong_virtual_key(dotenv): ...    # Bearer "sk-bf-" + "0"*64 -> code in (401, 403)
+def test_gateway_rejects_wrong_virtual_key(
+    dotenv,
+): ...  # Bearer "sk-bf-" + "0"*64 -> code in (401, 403)
 @pytest.mark.live
-def test_groq_completion_through_gateway(dotenv): ...
+def test_groq_completion_through_gateway(dotenv):
+    ...
     # pytest.skip("GROQ_API_KEY not set in .env") when value is "" or starts with "__";
     # with Bearer GATEWAY_API_KEY -> 200; choices[0].message.content is a non-empty str
     #   (on failure the message shows status, finish_reason and the first 300 chars of the body);

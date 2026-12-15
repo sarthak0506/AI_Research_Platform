@@ -61,6 +61,9 @@ POSTGRES_PORT=5432
 POSTGRES_DB=researchos
 POSTGRES_USER=researchos
 POSTGRES_PASSWORD=__GENERATE__
+POSTGRES_MIGRATOR_PASSWORD=__GENERATE__     # role app_migrator (DDL, migrations)
+POSTGRES_APP_PASSWORD=__GENERATE__          # role app_rw (application)
+POSTGRES_READONLY_PASSWORD=__GENERATE__     # role readonly (Grafana/analytics)
 DB_POOL_SIZE=10
 DB_POOL_MAX_OVERFLOW=5
 
@@ -83,7 +86,7 @@ RESEARCH_MODES_PATH=/app/config/research_modes.yaml
 # ---------- LLM gateway (decision Q1) ----------
 GATEWAY_KIND=bifrost                        # bifrost | tensorzero | litellm
 GATEWAY_BASE_URL=http://gateway:8080/v1
-GATEWAY_API_KEY=__GENERATE__                # app → gateway credential (not a provider key)
+GATEWAY_API_KEY=__GENERATE:sk-bf-__         # app → gateway virtual key (Bifrost needs the sk-bf- prefix)
 LLM_CONFIG_PATH=/app/config/llm.yaml
 LLM_DEFAULT_TIMEOUT_S=60
 LLM_FALLBACK_TIMEOUT_S=900

@@ -1,0 +1,19 @@
+# LLM model profiles and per-agent aliases (spec: docs/plan/06 §15.2).
+version: 3
+# Model IDs are NOT written here: ${...} values come from .env (LLM_MODEL_*, QUOTA_*), so models change without code or YAML edits.
+defaults: { temperature: 0.2, timeout_s: 60, structured: strict }
+models:                       # the only place .env model IDs are bound to a quota/price profile
+  large:      { id: "${LLM_MODEL_LARGE}",      quota: { rpm: "${QUOTA_LARGE_RPM}", rpd: "${QUOTA_LARGE_RPD}", tpm: "${QUOTA_LARGE_TPM}", tpd: "${QUOTA_LARGE_TPD}" }, price_usd_per_mtok: { in: 0.33, out: 0.71 } }
+  small:      { id: "${LLM_MODEL_SMALL}",      quota: { rpm: "${QUOTA_SMALL_RPM}", rpd: "${QUOTA_SMALL_RPD}", tpm: "${QUOTA_SMALL_TPM}", tpd: "${QUOTA_SMALL_TPD}" }, price_usd_per_mtok: { in: 0.17, out: 0.36 } }
+  moderation: { id: "${LLM_MODEL_MODERATION}", quota: { rpd: "${QUOTA_MODERATION_RPD}", tpm: "${QUOTA_MODERATION_TPM}" }, price_usd_per_mtok: { in: 0.17, out: 0.36 } }
+  fallback:   { id: "${LLM_MODEL_FALLBACK}",   local: true, timeout_s: 900, max_context_tokens: 7500, batch_shrink: 0.5 }
+  fallback_moderation: { id: "${LLM_MODEL_FALLBACK_MODERATION}", local: true, timeout_s: 300 }
+aliases:                      # per-agent choice of model *profiles*
+  planner:     { primary: large,      fallbacks: [fallback],            params: { reasoning_effort: low,    max_tokens: 1500 } }
+  extractor:   { primary: small,      fallbacks: [fallback],            params: { reasoning_effort: low,    max_tokens: 1200, temperature: 0 } }
+  synthesizer: { primary: small,      fallbacks: [fallback],            params: { reasoning_effort: low,    max_tokens: 1500 } }
+  writer:      { primary: large,      fallbacks: [fallback],            params: { reasoning_effort: medium, max_tokens: 2500, temperature: 0.4 }, timeout_s: 90 }
+  verifier:    { primary: large,      fallbacks: [fallback],            params: { reasoning_effort: low,    max_tokens: 1500, temperature: 0 } }
+  judge:       { primary: small,      fallbacks: [fallback],            params: { reasoning_effort: low,    max_tokens: 800,  temperature: 0 } }
+  moderator:   { primary: moderation, fallbacks: [fallback_moderation], params: { max_tokens: 300, temperature: 0 } }
+  rails_check: { primary: small,      fallbacks: [fallback],            params: { reasoning_effort: low,    max_tokens: 200,  temperature: 0 } }

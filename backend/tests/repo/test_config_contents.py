@@ -1,0 +1,94 @@
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from app.core.config_files import env_references, load_yaml_config
+from envfile import parse_env
+
+ALIASES = {
+    "planner",
+    "extractor",
+    "synthesizer",
+    "writer",
+    "verifier",
+    "judge",
+    "moderator",
+    "rails_check",
+}
+
+
+def _example(repo_root: Path) -> dict[str, str]:
+    return parse_env((repo_root / ".env.example").read_text())
+
+
+def _llm(repo_root: Path) -> dict[str, Any]:
+    return load_yaml_config(repo_root / "config" / "llm.yaml", _example(repo_root))
+
+
+def test_llm_yaml_resolves_with_env_example(repo_root: Path) -> None:
+    cfg = _llm(repo_root)
+    env = _example(repo_root)
+    assert cfg["models"]["large"]["id"] == env["LLM_MODEL_LARGE"]
+    assert cfg["models"]["large"]["quota"]["rpm"] == 10
+    assert cfg["models"]["fallback"]["local"] is True
+
+
+def test_aliases_use_defined_profiles(repo_root: Path) -> None:
+    cfg = _llm(repo_root)
+    assert set(cfg["aliases"]) == ALIASES
+    for name, alias in cfg["aliases"].items():
+        for profile in [alias["primary"], *alias["fallbacks"]]:
+            assert profile in cfg["models"], f"{name} -> unknown profile {profile}"
+
+
+def test_alias_params_match_spec(repo_root: Path) -> None:
+    aliases = _llm(repo_root)["aliases"]
+    writer = aliases["writer"]
+    assert writer["params"] == {
+        "reasoning_effort": "medium",
+        "max_tokens": 2500,
+        "temperature": 0.4,
+    }
+    assert writer["timeout_s"] == 90
+    assert aliases["extractor"]["params"]["max_tokens"] == 1200
+    assert aliases["extractor"]["params"]["temperature"] == 0
+    assert aliases["moderator"]["params"]["max_tokens"] == 300
+
+
+def test_config_files_contain_no_model_ids(repo_root: Path) -> None:
+    model_like = re.compile(r"gpt-oss|qwen|\bllama|groq/|ollama/", re.IGNORECASE)
+    for path in sorted((repo_root / "config").glob("*.yaml")):
+        assert not model_like.search(path.read_text()), f"model ID hard-coded in {path.name}"
+
+
+def test_config_references_exist_in_env_example(repo_root: Path) -> None:
+    keys = set(_example(repo_root))
+    for path in sorted((repo_root / "config").glob("*.yaml")):
+        assert env_references(path) <= keys, f"{path.name}: {env_references(path) - keys}"
+
+
+MODES = {
+    "quick": (3, (6, 0), 12, (0, 1), "disabled", 1, (40000, 60000), (10, 15), 300),
+    "standard": (5, (12, 2), 30, (1, 2), "optional", 2, (110000, 150000), (20, 30), 900),
+    "deep": (8, (24, 4), 60, (2, 2), "enabled_by_default", 3, (250000, 320000), (40, 60), 2400),
+}
+
+
+@pytest.mark.parametrize(("mode", "expected"), MODES.items())
+def test_research_modes_match_spec(repo_root: Path, mode: str, expected: tuple[Any, ...]) -> None:
+    cfg = load_yaml_config(repo_root / "config" / "research_modes.yaml", _example(repo_root))
+    assert cfg["version"] == 1
+    m = cfg["modes"][mode]
+    actual = (
+        m["sub_questions"],
+        (m["sources"]["initial_cap"], m["sources"]["extra_for_gaps"]),
+        m["max_pages_fetched"],
+        (m["loops"]["verify_to_search"], m["loops"]["verify_to_writer"]),
+        m["plan_approval"],
+        m["judge_calls"],
+        (m["tokens"]["typical"], m["tokens"]["hard_cap"]),
+        (m["llm_calls"]["typical"], m["llm_calls"]["hard_cap"]),
+        m["wall_clock_limit_s"],
+    )
+    assert actual == expected

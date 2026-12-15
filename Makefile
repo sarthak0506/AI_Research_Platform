@@ -1,0 +1,60 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+COMPOSE := docker compose
+ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+.PHONY: help setup secrets env-check sync hooks lint typecheck test up down ps logs \
+        compose-check smoke smoke-live reset
+
+help: ## List targets
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
+
+setup: secrets sync hooks ## First-time setup: .env with generated secrets, Python deps, git hooks
+
+secrets: ## Create .env from .env.example and fill __GENERATE__ values (idempotent)
+	python3 scripts/envfile.py generate
+
+env-check: ## Check .env against .env.example
+	python3 scripts/envfile.py check
+
+sync: ## Install backend dependencies from the lockfile
+	uv sync --project backend --locked
+
+hooks: ## Install pre-commit git hooks
+	uv run --project backend pre-commit install
+
+lint: ## Lint and format checks, secret scan, workflow lint (stage new files first)
+	uv run --project backend pre-commit run --all-files
+	@if [ -d .github/workflows ]; then docker run --rm -v "$$PWD:/repo" -w /repo $(ACTIONLINT_IMAGE) -color; fi
+
+typecheck: ## mypy (strict) on backend/app and scripts
+	cd backend && uv run mypy
+
+test: ## Unit and repo-consistency tests (no Docker needed)
+	cd backend && uv run pytest
+
+up: env-check ## Start the core stack and wait until healthy
+	$(COMPOSE) up -d --wait
+
+down: ## Stop the stack (data volumes are kept)
+	$(COMPOSE) down
+
+ps: ## Show service status
+	$(COMPOSE) ps
+
+logs: ## Follow logs, e.g. make logs s=gateway
+	$(COMPOSE) logs -f $(s)
+
+compose-check: ## Validate docker-compose.yml against .env.example
+	$(COMPOSE) --env-file .env.example config --quiet
+
+smoke: ## Smoke tests against the running stack (no Groq calls)
+	cd backend && uv run pytest -m "smoke and not live"
+
+smoke-live: ## One real Groq call through the gateway (uses free-tier quota)
+	cd backend && uv run pytest -m live
+
+reset: ## Delete ALL ResearchOS data volumes (asks first)
+	@read -r -p "Delete ALL ResearchOS data volumes? [y/N] " ans; \
+	if [ "$$ans" = "y" ]; then $(COMPOSE) down -v; else echo "Cancelled."; fi
