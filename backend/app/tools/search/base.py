@@ -8,7 +8,9 @@ isolates their failures and dedupes hits by URL.
 """
 
 import asyncio
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol, TypeGuard
@@ -30,7 +32,8 @@ class SearchHit:
     snippet: str
     source_type: SourceType
     provider: str
-    published_at: str | None = None  # ISO date, YYYY-MM-DD
+    # ISO 8601 date: YYYY-MM-DD, or YYYY-MM / YYYY when the source only gives that precision.
+    published_at: str | None = None
     doi: str | None = None  # bare DOI, e.g. "10.1109/tnn.2008.2005605"
     citation_count: int | None = None
 
@@ -49,6 +52,37 @@ class SearchProvider(Protocol):
     name: str
 
     async def search(self, query: str, limit: int) -> list[SearchHit]: ...
+
+
+class RequestSpacer:
+    """One request at a time, starts at least ``min_interval_s`` apart on a monotonic clock.
+
+    A provider holds ``turn()`` for the whole request, so concurrent callers queue behind it.
+    ``clock`` and ``sleep`` are injectable so tests can run on fake time.
+    """
+
+    def __init__(
+        self,
+        min_interval_s: float,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self.min_interval_s = min_interval_s
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = asyncio.Lock()
+        self._last_start: float | None = None
+
+    @asynccontextmanager
+    async def turn(self) -> AsyncIterator[None]:
+        async with self._lock:
+            if self._last_start is not None:
+                wait = self._last_start + self.min_interval_s - self._clock()
+                if wait > 0:
+                    await self._sleep(wait)
+            self._last_start = self._clock()
+            yield
 
 
 def status_error(provider: str, status: int) -> SearchError | None:
@@ -112,6 +146,33 @@ def is_http_url(value: object) -> TypeGuard[str]:
 def clean_text(value: object) -> str:
     """Collapse runs of whitespace (feeds wrap titles and abstracts); non-strings become ""."""
     return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def truncate(text: str, max_chars: int) -> str:
+    """``text`` cut on a word boundary to about ``max_chars`` characters, with an ellipsis."""
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:") + "…"
+
+
+def as_int(value: object) -> int | None:
+    """``value`` if it is a real ``int`` (JSON ``true`` is not a count); otherwise ``None``."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def bare_doi(value: object) -> str | None:
+    """``10.x/y`` from ``https://doi.org/10.x/y`` (OpenAlex, Crossref), ``doi:10.x/y`` or bare."""
+    if not isinstance(value, str):
+        return None
+    doi = value.strip()
+    for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "doi:"):
+        if doi.lower().startswith(prefix):
+            doi = doi[len(prefix) :]
+            break
+    return doi if doi.startswith("10.") else None
 
 
 def iso_date(value: object) -> str | None:

@@ -55,10 +55,8 @@ async def run() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     enabled = [n for n in settings.search_providers if n in PROVIDER_NAMES]
-    if later := [n for n in settings.search_providers if n not in PROVIDER_NAMES]:
-        log.warning(
-            "search_providers_not_built_yet", skipped=later
-        )  # semantic_scholar, crossref: P4
+    if unknown := [n for n in settings.search_providers if n not in PROVIDER_NAMES]:
+        log.warning("search_providers_unknown", skipped=unknown)
     async with (
         httpx.AsyncClient(base_url=settings.GATEWAY_BASE_URL) as gateway_http,
         httpx.AsyncClient(timeout=20.0, follow_redirects=False) as search_http,
