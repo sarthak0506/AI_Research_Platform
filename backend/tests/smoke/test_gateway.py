@@ -66,9 +66,9 @@ def test_gateway_rejects_wrong_virtual_key(require: Require, dotenv: dict[str, s
 
 @pytest.mark.live
 def test_groq_completion_through_gateway(require: Require, dotenv: dict[str, str]) -> None:
-    key = dotenv.get("GROQ_API_KEY", "")
+    key = dotenv.get("LLM_API_KEY", "")
     if not key or key.startswith("__"):
-        pytest.skip("GROQ_API_KEY not set in .env")
+        pytest.skip("LLM_API_KEY not set in .env")
     require("gateway")
     headers = {"Authorization": f"Bearer {dotenv['GATEWAY_API_KEY']}"}
     status, response_headers, body = _post(

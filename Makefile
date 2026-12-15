@@ -55,8 +55,8 @@ smoke: ## Smoke tests against the running stack (no Groq calls)
 integration: ## Integration tests inside the Compose network (queue, events) against real services
 	$(COMPOSE) --profile core --profile test run --rm --build tests
 
-llm-check: ## One real planner call through the gateway (needs GROQ_API_KEY), e.g. make llm-check TOPIC="..."
-	$(COMPOSE) run --rm --no-deps api python -m app.llm.check $(TOPIC)
+llm-check: ## One real planner call through the gateway (needs LLM_API_KEY), e.g. make llm-check TOPIC="..." VIA=fallback_2
+	$(COMPOSE) run --rm --no-deps api python -m app.llm.check $(if $(VIA),--via $(VIA)) $(TOPIC)
 
 smoke-live: ## One real Groq call through the gateway (uses free-tier quota)
 	cd backend && uv run pytest -m live

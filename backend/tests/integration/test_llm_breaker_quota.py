@@ -146,3 +146,51 @@ async def test_profile_without_rpm_never_waits_on_rpm(valkey: Valkey, unique: st
     for _ in range(30):
         await quota.record(f"{unique}mod", 10, 10)
     assert (await quota.check(f"{unique}mod", 10)).kind == "allow"
+
+
+async def test_reported_daily_exhaustion_wins_over_local_counts(
+    valkey: Valkey, unique: str
+) -> None:
+    clock = Clock(START)
+    quota = QuotaManager(valkey, _config(unique), clock)
+    profile = f"{unique}large"
+    await quota.apply_headers(
+        profile,
+        {
+            "x-ratelimit-remaining-requests": "0",
+            "x-ratelimit-reset-requests": "14m24s",
+            "x-ratelimit-remaining-tokens": "7912",
+            "x-ratelimit-reset-tokens": "659ms",
+        },
+    )
+    decision = await quota.check(profile, 10)
+    assert (decision.kind, decision.reason) == ("exhausted", "rpd_reported")
+    assert decision.reset_at == pytest.approx(START + 864)
+    clock.now = START + 865  # after the reported reset the header state no longer applies
+    assert (await quota.check(profile, 10)).kind == "allow"
+
+
+async def test_reported_tokens_short_wait(valkey: Valkey, unique: str) -> None:
+    clock = Clock(START)
+    quota = QuotaManager(valkey, _config(unique), clock)
+    profile = f"{unique}large"
+    await quota.apply_headers(
+        profile,
+        {
+            "x-ratelimit-remaining-requests": "50",
+            "x-ratelimit-reset-requests": "1h",
+            "x-ratelimit-remaining-tokens": "100",
+            "x-ratelimit-reset-tokens": "7.66s",
+        },
+    )
+    decision = await quota.check(profile, 500)
+    assert (decision.kind, decision.reason) == ("wait", "tpm_reported")
+    assert decision.should_wait
+    assert decision.wait_s == pytest.approx(7.66)
+    assert (await quota.check(profile, 50)).kind == "allow"
+
+
+async def test_responses_without_headers_change_nothing(valkey: Valkey, unique: str) -> None:
+    quota = QuotaManager(valkey, _config(unique), Clock(START))
+    await quota.apply_headers(f"{unique}large", {"content-type": "application/json"})
+    assert not await valkey.exists(f"quota:model:{unique}large:hdr")

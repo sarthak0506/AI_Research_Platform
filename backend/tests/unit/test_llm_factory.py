@@ -17,5 +17,9 @@ def test_factory_builds_client_from_repo_config(repo_root: Path) -> None:
     valkey: Any = object()  # not touched while building
     client = build_llm_client(settings, valkey, httpx.AsyncClient(), env=env)
     planner = resolve_alias(client.config, "planner")
-    assert [p.id for p in planner.chain] == [env["LLM_MODEL_LARGE"], env["LLM_MODEL_FALLBACK"]]
+    assert [p.id for p in planner.chain] == [
+        env["LLM_MODEL_LARGE"],
+        env["LLM_MODEL_FALLBACK_1"],
+        env["LLM_MODEL_FALLBACK_2"],
+    ]
     assert client.api_key == "sk-bf-test"  # pragma: allowlist secret

@@ -1,7 +1,7 @@
 # ResearchOS
 
 Local-first, multi-agent research platform: four LangGraph agents (Search → Summarize → Write → Verify) turn a topic
-into a cited, fact-checked report, behind guardrails, an LLM gateway (Groq primary, Ollama fallback), memory, a scoped
+into a cited, fact-checked report, behind guardrails, an LLM gateway (Groq primary; OpenAI and Gemma fallbacks), memory, a scoped
 semantic cache, evaluation and observability.
 
 **Status:** Phase 0 complete; Phase 1 core (API, auth, job queue, worker, run events) and the Phase 2 LLM client layer implemented — see [docs/progress/](docs/progress/).
@@ -15,13 +15,14 @@ Prerequisites: Docker with Compose v2, Python 3.12, [uv](https://docs.astral.sh/
 make setup        # creates .env with generated secrets (mode 600), installs deps and git hooks
 ```
 
-Open `.env` and set `GROQ_API_KEY=` to your key from https://console.groq.com/keys (never commit `.env`).
+Open `.env` and set `LLM_API_KEY=` (Groq, https://console.groq.com/keys), `FALLBACK_1_API_KEY=` (OpenAI, billed) and
+`FALLBACK_2_API_KEY=` (Google AI Studio, for Gemma). Never commit `.env`.
 
 ```bash
 make up           # builds the API and starts postgres, valkey, searxng, gateway, api (healthy)
 make smoke        # checks the running stack over HTTP (no Groq calls)
 make integration  # queue, worker, LLM client tests inside the Compose network
-make llm-check    # after adding GROQ_API_KEY: one real planner call, prints model, tokens, plan
+make llm-check    # one real planner call; VIA=fallback_1|fallback_2 tests a fallback provider
 make smoke-live   # the live checks as tests (uses free-tier quota)
 make down         # stops the stack; data volumes are kept
 ```
@@ -60,7 +61,7 @@ docs/         plan/ (approved design), adr/, progress/, superpowers/plans/ (phas
 |---|---|
 | 0 Foundations | Implemented and tested; live Groq call pending your key ([report](docs/progress/phase-0.md)) |
 | 1 Platform core | Core implemented and tested; worker loop, research endpoints and auth extras pending ([report](docs/progress/phase-1.md)) |
-| 2 LLM gateway & client | Client layer built, wired and tested (fake gateway, real Valkey/Postgres); first live call and Ollama pending ([report](docs/progress/phase-2.md)) |
+| 2 LLM gateway & client | Complete and verified live on Groq and Gemma; OpenAI needs account credits ([report](docs/progress/phase-2.md)) |
 | 3–11 | Planned ([phase plans](docs/superpowers/plans/2026-12-15-phases-1-11.md)) |
 
 Licensed under Apache-2.0.

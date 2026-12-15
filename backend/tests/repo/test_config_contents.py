@@ -31,7 +31,9 @@ def test_llm_yaml_resolves_with_env_example(repo_root: Path) -> None:
     env = _example(repo_root)
     assert cfg["models"]["large"]["id"] == env["LLM_MODEL_LARGE"]
     assert cfg["models"]["large"]["quota"]["rpm"] == 10
-    assert cfg["models"]["fallback"]["local"] is True
+    assert cfg["models"]["fallback_1"]["drop_params"] == ["temperature"]
+    assert cfg["models"]["fallback_2"]["price_usd_per_mtok"] == {"in": 0, "out": 0}
+    assert "ollama" not in (repo_root / "config/llm.yaml").read_text().lower()
 
 
 def test_aliases_use_defined_profiles(repo_root: Path) -> None:
@@ -57,7 +59,9 @@ def test_alias_params_match_spec(repo_root: Path) -> None:
 
 
 def test_config_files_contain_no_model_ids(repo_root: Path) -> None:
-    model_like = re.compile(r"gpt-oss|qwen|\bllama|groq/|ollama/", re.IGNORECASE)
+    model_like = re.compile(
+        r"gpt-oss|gpt-\d|qwen|\bllama|groq/|ollama/|openai/|gemini/|gemma-\d", re.IGNORECASE
+    )
     for path in sorted((repo_root / "config").glob("*.yaml")):
         assert not model_like.search(path.read_text()), f"model ID hard-coded in {path.name}"
 

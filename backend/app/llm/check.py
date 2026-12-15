@@ -2,22 +2,24 @@
 
 Run inside the stack (spends a little free-tier quota, ~1-3k tokens):
 
-    make llm-check                      # default topic
+    make llm-check                      # default topic, normal chain (primary first)
     make llm-check TOPIC="..."          # your own topic
+    make llm-check VIA=fallback_2       # start the chain at one profile to test that provider
 
 Prints which model served the call, tokens, latency, estimated cost and the parsed plan as JSON.
 Exit code 0 on success, 1 when every model in the chain failed.
 """
 
+import argparse
 import asyncio
 import json
-import sys
 
 import httpx
 from valkey.asyncio import Valkey
 
 from app.core.settings import get_settings
 from app.db.session import make_engine, make_session_factory
+from app.llm.aliases import AliasOverride
 from app.llm.client import CallContext, GatewayRequestError, NodeError
 from app.llm.factory import build_llm_client
 from app.llm.usage import UsageRecorder
@@ -27,7 +29,7 @@ from app.schemas.plan import ResearchPlan
 DEFAULT_TOPIC = "How has electric two-wheeler adoption in India changed since 2020?"
 
 
-async def run(topic: str) -> int:
+async def run(topic: str, via: str | None = None) -> int:
     settings = get_settings()
     settings.require("GATEWAY_API_KEY", "VALKEY_PASSWORD", "POSTGRES_APP_PASSWORD")
     valkey = Valkey(
@@ -50,8 +52,13 @@ async def run(topic: str) -> int:
     )
     try:
         async with httpx.AsyncClient(base_url=settings.GATEWAY_BASE_URL) as http:
+            overrides = {"planner": AliasOverride(primary=via)} if via else None
             client = build_llm_client(
-                settings, valkey, http, recorder=UsageRecorder(make_session_factory(engine))
+                settings,
+                valkey,
+                http,
+                recorder=UsageRecorder(make_session_factory(engine)),
+                overrides=overrides,
             )
             ctx = CallContext(
                 node="llm_check", prompt_name=prompt.name, prompt_version=prompt.version
@@ -88,5 +95,13 @@ async def run(topic: str) -> int:
         await engine.dispose()
 
 
+def main() -> int:
+    parser = argparse.ArgumentParser(description="One live planner call through the gateway.")
+    parser.add_argument("--via", help="model profile to start the chain at, e.g. fallback_2")
+    parser.add_argument("topic", nargs="*")
+    args = parser.parse_args()
+    return asyncio.run(run(" ".join(args.topic) or DEFAULT_TOPIC, args.via))
+
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(run(" ".join(sys.argv[1:]) or DEFAULT_TOPIC)))
+    raise SystemExit(main())

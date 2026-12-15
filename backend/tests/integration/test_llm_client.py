@@ -67,15 +67,13 @@ def _client(
             f"{prefix}large": ModelProfile(
                 name=f"{prefix}large", id="groq/large", quota={"rpm": 10, "rpd": 100}
             ),
-            f"{prefix}local": ModelProfile(
-                name=f"{prefix}local", id="ollama/small", local=True, timeout_s=900
-            ),
+            f"{prefix}fb": ModelProfile(name=f"{prefix}fb", id="gemini/gemma", timeout_s=120),
         },
         aliases={
             "planner": AliasConfig(
                 name="planner",
                 primary=f"{prefix}large",
-                fallbacks=[f"{prefix}local"],
+                fallbacks=[f"{prefix}fb"],
                 params={"max_tokens": 500},
             )
         },
@@ -124,12 +122,12 @@ async def test_primary_success_records_usage(valkey: Valkey, unique: str) -> Non
 
 
 async def test_5xx_falls_back_and_emits_event(valkey: Valkey, unique: str) -> None:
-    gw = Gateway({"groq/large": [httpx.Response(503)], "ollama/small": [ok(json.dumps(PLAN))]})
+    gw = Gateway({"groq/large": [httpx.Response(503)], "gemini/gemma": [ok(json.dumps(PLAN))]})
     client = _client(valkey, unique, gw, fallbacks := [])
     result = await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
-    assert (result.profile, result.fallback_used) == (f"{unique}local", True)
+    assert (result.profile, result.fallback_used) == (f"{unique}fb", True)
     assert result.skipped == [(f"{unique}large", "http_503")]
-    assert fallbacks == [("plan", f"{unique}large", f"{unique}local")]
+    assert fallbacks == [("plan", f"{unique}large", f"{unique}fb")]
     assert (await client.breaker.state(f"{unique}large")).failures == 1
 
 
@@ -139,14 +137,14 @@ async def test_long_429_opens_breaker_and_next_call_skips_primary(
     gw = Gateway(
         {
             "groq/large": [httpx.Response(429, headers={"retry-after": "120"})],
-            "ollama/small": [ok(json.dumps(PLAN))],
+            "gemini/gemma": [ok(json.dumps(PLAN))],
         }
     )
     client = _client(valkey, unique, gw, [])
     await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
     second = await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
     assert second.skipped == [(f"{unique}large", "breaker_open")]
-    assert [c["model"] for c in gw.calls] == ["groq/large", "ollama/small", "ollama/small"]
+    assert [c["model"] for c in gw.calls] == ["groq/large", "gemini/gemma", "gemini/gemma"]
 
 
 async def test_invalid_output_gets_one_repair_call(valkey: Valkey, unique: str) -> None:
@@ -160,13 +158,13 @@ async def test_invalid_output_gets_one_repair_call(valkey: Valkey, unique: str) 
 
 
 async def test_twice_invalid_moves_on_then_node_error(valkey: Valkey, unique: str) -> None:
-    gw = Gateway({"groq/large": [ok("nope")], "ollama/small": [ok("still nope")]})
+    gw = Gateway({"groq/large": [ok("nope")], "gemini/gemma": [ok("still nope")]})
     client = _client(valkey, unique, gw, [])
     with pytest.raises(NodeError) as err:
         await client.complete("planner", MESSAGES, ResearchPlan, ctx=CTX)
     assert err.value.attempts == [
         (f"{unique}large", "invalid_output"),
-        (f"{unique}local", "invalid_output"),
+        (f"{unique}fb", "invalid_output"),
     ]
     assert len(gw.calls) == 4
 
@@ -175,7 +173,7 @@ async def test_auth_error_is_raised_not_hidden_by_fallback(valkey: Valkey, uniqu
     gw = Gateway(
         {
             "groq/large": [httpx.Response(401, json={"error": "virtual_key_required"})],
-            "ollama/small": [ok(json.dumps(PLAN))],
+            "gemini/gemma": [ok(json.dumps(PLAN))],
         }
     )
     client = _client(valkey, unique, gw, [])
@@ -188,7 +186,7 @@ async def test_every_attempt_is_recorded_with_cost(valkey: Valkey, unique: str) 
     gw = Gateway(
         {
             "groq/large": [httpx.Response(503)],
-            "ollama/small": [ok("nope"), ok(json.dumps(PLAN), 1000, 200)],
+            "gemini/gemma": [ok("nope"), ok(json.dumps(PLAN), 1000, 200)],
         }
     )
     records: list[LlmCallRecord] = []
@@ -197,13 +195,13 @@ async def test_every_attempt_is_recorded_with_cost(valkey: Valkey, unique: str) 
     await client.complete("planner", MESSAGES, ResearchPlan, ctx=ctx)
     assert [(r.model, r.status, r.http_status, r.attempt, r.fallback_used) for r in records] == [
         ("groq/large", "http_503", 503, 1, False),
-        ("ollama/small", "invalid_output", 200, 1, True),
-        ("ollama/small", "ok", 200, 2, True),
+        ("gemini/gemma", "invalid_output", 200, 1, True),
+        ("gemini/gemma", "ok", 200, 2, True),
     ]
     assert {(r.provider, r.prompt_version, r.run_id) for r in records[1:]} == {
-        ("ollama", "v1", "r1")
+        ("gemini", "v1", "r1")
     }
-    assert records[-1].est_cost_usd == 0  # local model
+    assert records[-1].est_cost_usd == 0  # fallback 2 is priced at 0
 
 
 async def test_concurrency_capped_per_model(valkey: Valkey, unique: str) -> None:

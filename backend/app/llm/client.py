@@ -8,7 +8,6 @@ key, bad request) is a configuration error and is raised at once — falling bac
 """
 
 import asyncio
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -19,7 +18,7 @@ from pydantic import BaseModel
 
 from app.llm.aliases import AliasOverride, LlmConfig, ModelProfile, resolve_alias
 from app.llm.breaker import CircuitBreaker
-from app.llm.quota import QuotaManager
+from app.llm.quota import QuotaManager, parse_duration_s
 from app.llm.structured import (
     StructuredOutputError,
     parse_structured,
@@ -207,6 +206,7 @@ class LlmClient:
                 await self._record(profile, info, "transport_error", attempt, call_started)
                 return "transport_error"
             status = response.status_code
+            await self.quota.apply_headers(profile.name, response.headers)
             if status == 429:
                 await self.breaker.record_rate_limited(profile.name, _retry_after(response))
                 await self._record(profile, info, "rate_limited", attempt, call_started, response)
@@ -288,7 +288,7 @@ class LlmClient:
                 prompt_name=info.ctx.prompt_name,
                 prompt_version=info.ctx.prompt_version,
                 gateway_request_id=(
-                    response.headers.get("x-request-id") if response is not None else None
+                    response.headers.get("x-bifrost-request-id") if response is not None else None
                 ),
             )
         )
@@ -308,33 +308,8 @@ class LlmClient:
                     "strict": True,
                 },
             },
-            **params,
+            **profile.adapt_params(params),
         }
-
-
-_DURATION = re.compile(
-    r"^(?:(?P<h>\d+(?:\.\d+)?)h)?(?:(?P<m>\d+(?:\.\d+)?)m(?!s))?"
-    r"(?:(?P<s>\d+(?:\.\d+)?)s)?(?:(?P<ms>\d+(?:\.\d+)?)ms)?$"
-)
-
-
-def parse_duration_s(value: str) -> float | None:
-    """Seconds from `retry-after` ("120") or Groq reset headers ("2m59.56s", "7.66s")."""
-    value = value.strip()
-    try:
-        return float(value)
-    except ValueError:
-        pass
-    match = _DURATION.match(value)
-    if not match or not any(match.groupdict().values()):
-        return None
-    parts = {k: float(v) for k, v in match.groupdict().items() if v}
-    return (
-        parts.get("h", 0) * 3600
-        + parts.get("m", 0) * 60
-        + parts.get("s", 0)
-        + parts.get("ms", 0) / 1000
-    )
 
 
 def _retry_after(response: httpx.Response) -> float:

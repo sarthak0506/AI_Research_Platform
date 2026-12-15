@@ -11,7 +11,7 @@ Items marked **decided** were settled while building; the rest are open.
 | 4 | 05 §12 | No location for the backend's ml-service client | P3 | plan uses `app/tools/ml_client.py` |
 | 5 | 05 §12 | `init.sql` vs the built `initdb/01-init.sh` | P0 | **decided**: `01-init.sh` (needs `psql -v` for passwords) |
 | 6 | 05 §13.1 / 08 §20.1 | The Langfuse database shares Postgres, but init scripts run only on an empty volume | P9 | needs a one-shot create step |
-| 7 | 06 §15.1 vs §15.3 | Who falls back: the gateway (per request) or the client? One request cannot carry both a 60–90 s Groq timeout and a 900 s Ollama timeout | P2 | **decided in code**: the client walks the chain (`app/llm/client.py`); gateway fallbacks stay off |
+| 7 | 06 §15.1 vs §15.3 | Who falls back: the gateway (per request) or the client? One request cannot carry both a 60–90 s Groq timeout and a 900 s Ollama timeout | P2 | **decided in code**: the client walks the chain (`app/llm/client.py`); gateway fallbacks stay off. Fallbacks are now OpenAI + Gemma ([ADR-0003](../adr/0003-llm-fallbacks-openai-gemma.md)) |
 | 8 | 06 §17.2/§17.3 | Evaluation formulas incomplete: "contradicted −0.5 floored at 0" per claim or overall; hybrid K without the judge; NLI threshold for C; domain diversity; recency share; Flesch range; hallucination adjustment; rounding before banding | P6 | open |
 | 9 | 06 §17.3 vs 02 §4.2 | The safety gate is part of the score, but `evaluate` runs before `output_guard` | P6 | open: finalise the score after the guard |
 | 10 | 02 §4.3 vs 03 §6.4 | State diagram lacks `awaiting_input → cancelled` (7-day expiry) and cancel while `queued` | P3 | open |

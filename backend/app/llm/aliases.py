@@ -2,7 +2,8 @@
 
 Model IDs and quotas are never written in code or YAML: they are ``${VAR}`` references to ``.env``.
 Agents ask for an *alias* (``planner``, ``writer``…); the alias names model *profiles*
-(``large``, ``fallback``…), and each profile binds one model ID to its quota and price.
+(``large``, ``fallback_1``…), and each profile binds one model ID to its quota, price and the
+request parameters that model rejects or names differently.
 """
 
 import hashlib
@@ -35,6 +36,14 @@ class ModelProfile(BaseModel):
     price_usd_per_mtok: dict[str, float] = Field(default_factory=dict)
     max_context_tokens: int | None = None
     batch_shrink: float | None = None
+    drop_params: list[str] = Field(default_factory=list)
+    rename_params: dict[str, str] = Field(default_factory=dict)
+
+    def adapt_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        """The alias params in the form this model accepts (e.g. GPT-5: no temperature)."""
+        return {
+            self.rename_params.get(k, k): v for k, v in params.items() if k not in self.drop_params
+        }
 
 
 class AliasConfig(BaseModel):
@@ -82,7 +91,7 @@ class ResolvedAlias:
     timeout_s: float
 
     def timeout_for(self, profile: ModelProfile) -> float:
-        """A local profile's own timeout (e.g. 900 s for CPU Ollama) wins over the alias timeout."""
+        """A profile's own timeout (e.g. a slower fallback) wins over the alias timeout."""
         return profile.timeout_s if profile.timeout_s is not None else self.timeout_s
 
 

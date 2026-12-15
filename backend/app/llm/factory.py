@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from app.core.settings import Settings
-from app.llm.aliases import load_llm_config
+from app.llm.aliases import AliasOverride, load_llm_config
 from app.llm.breaker import CircuitBreaker
 from app.llm.client import FallbackHook, LlmClient, Recorder
 from app.llm.quota import QuotaManager
@@ -21,6 +21,7 @@ def build_llm_client(
     *,
     recorder: Recorder | None = None,
     on_fallback: FallbackHook | None = None,
+    overrides: dict[str, AliasOverride] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> LlmClient:
     config = load_llm_config(Path(settings.LLM_CONFIG_PATH), os.environ if env is None else env)
@@ -32,4 +33,5 @@ def build_llm_client(
         settings.GATEWAY_API_KEY.get_secret_value(),
         recorder=recorder,
         on_fallback=on_fallback,
+        overrides=overrides,
     )

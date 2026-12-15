@@ -77,5 +77,20 @@ def test_allowed_origins_match_admin_port(repo_root: Path) -> None:
 
 def test_only_gateway_receives_provider_keys(repo_root: Path) -> None:
     services = yaml.safe_load((repo_root / "docker-compose.yml").read_text())["services"]
-    holders = [n for n, s in services.items() if "GROQ_API_KEY" in (s.get("environment") or {})]
-    assert holders == ["gateway"]
+    for key in ("LLM_API_KEY", "FALLBACK_1_API_KEY", "FALLBACK_2_API_KEY"):
+        holders = [n for n, s in services.items() if key in (s.get("environment") or {})]
+        assert holders == ["gateway"], key
+
+
+def test_three_providers_and_virtual_key_allows_them(repo_root: Path) -> None:
+    config = _config(repo_root)
+    providers = config["providers"]
+    assert set(providers) == {"groq", "openai", "gemini"}
+    keys = {name: p["keys"][0]["value"] for name, p in providers.items()}
+    assert keys == {
+        "groq": "env.LLM_API_KEY",
+        "openai": "env.FALLBACK_1_API_KEY",
+        "gemini": "env.FALLBACK_2_API_KEY",
+    }
+    allowed = {c["provider"] for c in config["governance"]["virtual_keys"][0]["provider_configs"]}
+    assert allowed == {"groq", "openai", "gemini"}

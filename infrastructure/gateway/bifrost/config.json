@@ -27,8 +27,42 @@
     "groq": {
       "keys": [
         {
-          "name": "groq-primary",
-          "value": "env.GROQ_API_KEY",
+          "name": "llm-primary",
+          "value": "env.LLM_API_KEY",
+          "models": [
+            "*"
+          ],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "max_retries": 2,
+        "retry_backoff_initial": 1000,
+        "retry_backoff_max": 8000
+      }
+    },
+    "openai": {
+      "keys": [
+        {
+          "name": "fallback-1",
+          "value": "env.FALLBACK_1_API_KEY",
+          "models": [
+            "*"
+          ],
+          "weight": 1.0
+        }
+      ],
+      "network_config": {
+        "max_retries": 2,
+        "retry_backoff_initial": 1000,
+        "retry_backoff_max": 8000
+      }
+    },
+    "gemini": {
+      "keys": [
+        {
+          "name": "fallback-2",
+          "value": "env.FALLBACK_2_API_KEY",
           "models": [
             "*"
           ],
@@ -52,6 +86,26 @@
         "provider_configs": [
           {
             "provider": "groq",
+            "weight": 1.0,
+            "allowed_models": [
+              "*"
+            ],
+            "key_ids": [
+              "*"
+            ]
+          },
+          {
+            "provider": "openai",
+            "weight": 1.0,
+            "allowed_models": [
+              "*"
+            ],
+            "key_ids": [
+              "*"
+            ]
+          },
+          {
+            "provider": "gemini",
             "weight": 1.0,
             "allowed_models": [
               "*"

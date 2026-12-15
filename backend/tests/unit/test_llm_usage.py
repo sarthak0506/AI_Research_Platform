@@ -20,5 +20,5 @@ def test_local_models_cost_nothing() -> None:
 
 def test_provider_from_gateway_model_id() -> None:
     assert provider_of("groq/openai/gpt-oss-120b") == "groq"
-    assert provider_of("ollama/qwen3:4b") == "ollama"
+    assert provider_of("gemini/gemma-4-31b-it") == "gemini"
     assert provider_of("bare-model") == "unknown"
