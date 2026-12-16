@@ -1,5 +1,5 @@
 # ResearchOS ml-service image (fastembed on ONNX Runtime, CPU only). Build context: ml-service/.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
 RUN pip install --no-cache-dir uv==0.13.0
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv
 WORKDIR /app
@@ -8,7 +8,7 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY app ./app
 
 # Runtime image (default target): no uv, no dev dependencies, non-root.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS runtime
 # /models is created owned by the app user so a fresh named volume mounted there (hf-cache)
 # inherits that ownership and models-init can write it; ml-service mounts it read-only.
 # The home directory must be writable: huggingface_hub keeps its download (xet) cache there.
