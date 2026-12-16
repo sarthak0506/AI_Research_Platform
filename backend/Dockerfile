@@ -1,7 +1,7 @@
 # ResearchOS API / worker image. Build context: repository root.
 # Base: Pango, HarfBuzz and DejaVu fonts for WeasyPrint (PDF report downloads). DejaVu covers ₹ and
 # accented Latin; no font is fetched at render time.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
