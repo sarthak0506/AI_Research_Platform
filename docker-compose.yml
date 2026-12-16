@@ -454,7 +454,7 @@ services:
 
   clickhouse:
     <<: *restart
-    image: clickhouse/clickhouse-server:26.3.62.3@sha256:de3e47c64078aa196dae2349e048fc98ba81947f651f5c20e06e46baea8ae40a
+    image: clickhouse/clickhouse-server:26.11.18.10@sha256:4ad0a49e59049a6a1782b8ab586f3e90597f4b2c20386a3bb62c6e9b9b484aea
     profiles: ["observability", "full"]
     user: "101:101"
     environment:
