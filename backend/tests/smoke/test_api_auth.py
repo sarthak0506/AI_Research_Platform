@@ -125,9 +125,23 @@ def test_rbac_matrix(api: httpx.Client, dotenv: dict[str, str], account: str) ->
     assert api.get("/api/v1/users", headers=_bearer(user_token)).status_code == 403
     admin = _login(api, dotenv["INITIAL_ADMIN_EMAIL"], dotenv["INITIAL_ADMIN_PASSWORD"])
     assert admin.status_code == 200, admin.text
-    listed = api.get("/api/v1/users", headers=_bearer(admin.json()["access_token"]))
-    assert listed.status_code == 200
-    assert email in {u["email"] for u in listed.json()}
+    assert email in _all_user_emails(api, admin.json()["access_token"])
+
+
+def _all_user_emails(api: httpx.Client, token: str, page: int = 200) -> set[str]:
+    """Every email the admin list returns. It is paged and oldest first, so a new user is last."""
+    emails: set[str] = set()
+    offset = 0
+    while True:
+        listed = api.get(
+            "/api/v1/users", params={"limit": page, "offset": offset}, headers=_bearer(token)
+        )
+        assert listed.status_code == 200, listed.text
+        rows = listed.json()
+        emails |= {u["email"] for u in rows}
+        if len(rows) < page:
+            return emails
+        offset += page
 
 
 def test_login_lockout_after_repeated_failures(api: httpx.Client) -> None:
